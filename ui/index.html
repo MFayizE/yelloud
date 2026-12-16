@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Open Sound Booster</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-dot" id="status-dot"></div>
+          <div>
+            <h1>Open Sound Booster</h1>
+            <p class="subtitle">Zero-Injection Psychoacoustic Loudness &amp; True-Peak Engine</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="badge" id="mode-badge">IDLE</span>
+          <button id="btn-bypass" class="btn btn-toggle">Bypass: OFF</button>
+        </div>
+      </header>
+
+      <main class="grid">
+        <!-- Left Column: Volume / Boost Control & Presets -->
+        <section class="card hero-card">
+          <div class="dial-header">
+            <span class="label">MASTER LEVEL &amp; BOOST</span>
+            <span class="db-readout" id="db-readout">0.0 dB (Unity)</span>
+          </div>
+
+          <div class="dial-wrapper">
+            <svg viewBox="0 0 220 140" class="gauge-svg">
+              <path
+                d="M 25 125 A 85 85 0 0 1 195 125"
+                fill="none"
+                stroke="#1e293b"
+                stroke-width="14"
+                stroke-linecap="round"
+              />
+              <path
+                id="gauge-arc"
+                d="M 25 125 A 85 85 0 0 1 195 125"
+                fill="none"
+                stroke="url(#boostGrad)"
+                stroke-width="14"
+                stroke-linecap="round"
+                stroke-dasharray="267"
+                stroke-dashoffset="213.6"
+              />
+              <defs>
+                <linearGradient id="boostGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#38bdf8" />
+                  <stop offset="50%" stop-color="#10b981" />
+                  <stop offset="100%" stop-color="#f59e0b" />
+                </linearGradient>
+              </defs>
+            </svg>
+            <div class="dial-center">
+              <div class="percent-value" id="percent-value">100%</div>
+              <div class="zone-tag" id="zone-tag">Unity Gain</div>
+            </div>
+          </div>
+
+          <div class="slider-row">
+            <button class="btn btn-step" id="btn-minus10">-10%</button>
+            <input
+              type="range"
+              id="volume-slider"
+              min="0"
+              max="500"
+              step="1"
+              value="100"
+              aria-label="Volume and Boost Percentage"
+            />
+            <button class="btn btn-step" id="btn-plus10">+10%</button>
+          </div>
+
+          <div class="quick-snaps">
+            <button class="chip" data-vol="0">0% Mute</button>
+            <button class="chip" data-vol="50">50%</button>
+            <button class="chip active" data-vol="100">100% Unity</button>
+            <button class="chip" data-vol="200">200%</button>
+            <button class="chip" data-vol="350">350%</button>
+            <button class="chip" data-vol="500">500% Max</button>
+          </div>
+
+          <div class="presets-block">
+            <div class="label">SMART DSP PRESETS</div>
+            <div class="preset-grid" id="preset-grid">
+              <button class="preset-btn active" data-preset="0">
+                <strong>Clean Boost</strong>
+                <span>Balanced LUFS + True-Peak</span>
+              </button>
+              <button class="preset-btn" data-preset="1">
+                <strong>Laptop Speakers</strong>
+                <span>105 Hz HPF + Virtual Bass</span>
+              </button>
+              <button class="preset-btn" data-preset="2">
+                <strong>Movie Night</strong>
+                <span>Dialogue lift + peak tame</span>
+              </button>
+              <button class="preset-btn" data-preset="3">
+                <strong>Voice / Calls</strong>
+                <span>120 Hz HPF + 3 kHz clarity</span>
+              </button>
+              <button class="preset-btn" data-preset="4">
+                <strong>Pure Unity</strong>
+                <span>Transparent attenuation</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Column: System APO + Optional Virtual Routing + Telemetry -->
+        <div class="right-col">
+          <section class="card">
+            <div class="section-head">
+              <span class="label">SYSTEM-WIDE AUDIO ENGINE (WINDOWS APO)</span>
+              <button class="btn-link" id="btn-repair-apo">Install / Repair APO</button>
+            </div>
+
+            <div class="apo-banner" id="apo-banner">
+              <div>
+                <strong id="apo-title">Checking System APO status...</strong>
+                <p id="apo-desc" class="apo-desc">
+                  Hooks directly into Windows Audio Engine so Chrome, Spotify, VLC, and games are boosted automatically.
+                </p>
+              </div>
+            </div>
+
+            <div class="row-controls">
+              <div class="ceiling-select">
+                <label for="ceiling-select">True-Peak Ceiling</label>
+                <select id="ceiling-select">
+                  <option value="-0.3">-0.3 dBTP</option>
+                  <option value="-0.5" selected>-0.5 dBTP (Safe)</option>
+                  <option value="-1.0">-1.0 dBTP</option>
+                </select>
+              </div>
+              <div class="action-buttons">
+                <button class="btn btn-secondary" id="btn-preview">Test Tone Preview</button>
+                <button class="btn btn-danger hidden" id="btn-stop">Stop Preview</button>
+              </div>
+            </div>
+
+            <details class="advanced-routing">
+              <summary>Optional: Virtual Device Bridge &amp; Device List</summary>
+              <div class="advanced-body">
+                <div class="field">
+                  <label for="target-device">Physical Output</label>
+                  <select id="target-device"></select>
+                </div>
+                <div class="field">
+                  <label for="source-device">Virtual Source Endpoint</label>
+                  <select id="source-device"></select>
+                </div>
+                <div class="row-controls">
+                  <label class="checkbox">
+                    <input type="checkbox" id="chk-exclusive" />
+                    <span>WASAPI Exclusive Output</span>
+                  </label>
+                  <button class="btn-link" id="btn-refresh-devices">Refresh</button>
+                </div>
+                <button class="btn btn-primary" id="btn-start-bridge">Start Virtual Bridge</button>
+              </div>
+            </details>
+            <p class="error-msg" id="error-msg"></p>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <span class="label">LIVE DSP TELEMETRY</span>
+              <span class="hint-inline" id="drift-readout">System Audio Ready</span>
+            </div>
+
+            <div class="meters">
+              <div class="meter-row">
+                <span>Input LUFS</span>
+                <div class="bar-track"><div class="bar-fill input" id="bar-in-lufs"></div></div>
+                <strong id="val-in-lufs">-70.0</strong>
+              </div>
+              <div class="meter-row">
+                <span>Output LUFS</span>
+                <div class="bar-track"><div class="bar-fill output" id="bar-out-lufs"></div></div>
+                <strong id="val-out-lufs">-70.0</strong>
+              </div>
+              <div class="meter-row">
+                <span>True Peak (dBTP)</span>
+                <div class="bar-track"><div class="bar-fill peak" id="bar-peak"></div></div>
+                <strong id="val-peak">-120.0</strong>
+              </div>
+              <div class="meter-row">
+                <span>Limiter GR (dB)</span>
+                <div class="bar-track"><div class="bar-fill gr" id="bar-gr"></div></div>
+                <strong id="val-gr">0.0</strong>
+              </div>
+            </div>
+
+            <div class="stat-pills">
+              <div class="pill"><span>Smart AGC Lift</span><strong id="val-agc">+0.0 dB</strong></div>
+              <div class="pill"><span>Short-Term</span><strong id="val-st-lufs">-70.0 LUFS</strong></div>
+              <div class="pill"><span>Hotkeys</span><strong>Ctrl+Alt+↑ / ↓ / B</strong></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

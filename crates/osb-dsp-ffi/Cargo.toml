@@ -1,0 +1,12 @@
+[package]
+name = "osb-dsp-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C-ABI shared/static bindings for osb-dsp"
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+osb-dsp = { path = "../osb-dsp" }

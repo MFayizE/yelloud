@@ -1,0 +1,26 @@
+[package]
+name = "osb-apo-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Elevated Windows APO installer, endpoint FxProperties configurator, and clean uninstaller"
+
+[dependencies]
+osb-shm = { path = "../osb-shm" }
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+winreg = "0.52"
+windows-core = "0.58"
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Apo",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+]

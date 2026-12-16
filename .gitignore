@@ -1,0 +1,9 @@
+target/
+dist/
+node_modules/
+*.pdb
+*.log
+*.wav
+!tests/fixtures/*.wav
+.DS_Store
+Thumbs.db
