@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -24,9 +25,33 @@ const APO_CLSID: &str = "{7E5A9B2C-4F18-4D9A-9C3E-8B7F2A1D6E40}";
 const KEY_EFX_SINGLE: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
 const KEY_EFX_LIST: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15";
 
+/// `apo_stage` value once the APO is processing audio.
+const APO_STAGE_PROCESSING: u32 = 7;
+
+/// Tells whether audio is flowing through the APO right now. `state.shm` outlives reboots and
+/// reinstalls, so its contents alone (including a non-zero heartbeat) prove nothing: only a
+/// heartbeat that is still moving does.
+#[derive(Default)]
+struct HeartbeatWatch {
+    last: Option<u64>,
+    moved_at: Option<Instant>,
+}
+
+impl HeartbeatWatch {
+    fn observe(&mut self, heartbeat: u64) -> bool {
+        if self.last.is_some_and(|last| last != heartbeat) {
+            self.moved_at = Some(Instant::now());
+        }
+        self.last = Some(heartbeat);
+        self.moved_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(1500))
+    }
+}
+
 struct AppState {
     engine: Arc<SharedEngineState>,
     shm: Mutex<Option<ShmView>>,
+    heartbeat: Mutex<HeartbeatWatch>,
     active_audio: Mutex<ActiveAudio>,
 }
 
@@ -61,6 +86,7 @@ struct ApoStatus {
     apo_sample_rate: u32,
     apo_channels: u32,
     apo_heartbeat: u64,
+    live: bool,
 }
 
 #[derive(Serialize)]
@@ -85,7 +111,7 @@ fn preset_from_id(id: u32) -> Preset {
     }
 }
 
-fn read_apo_status(shm_guard: &mut Option<ShmView>) -> ApoStatus {
+fn read_apo_status(shm_guard: &mut Option<ShmView>, watch: &mut HeartbeatWatch) -> ApoStatus {
     if shm_guard.is_none() {
         *shm_guard = ShmView::open(false);
     }
@@ -162,6 +188,7 @@ fn read_apo_status(shm_guard: &mut Option<ShmView>) -> ApoStatus {
         apo_sample_rate,
         apo_channels,
         apo_heartbeat,
+        live: watch.observe(apo_heartbeat),
     }
 }
 
@@ -194,15 +221,30 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
     let mut telemetry = state.engine.telemetry();
 
     let mut shm_guard = state.shm.lock().unwrap_or_else(|e| e.into_inner());
-    let apo_status = read_apo_status(&mut shm_guard);
+    let mut watch = state.heartbeat.lock().unwrap_or_else(|e| e.into_inner());
+    let apo_status = read_apo_status(&mut shm_guard, &mut watch);
 
-    if active_mode == "idle"
-        && apo_status.com_registered
+    let installed = apo_status.com_registered
         && apo_status.hooked_endpoints > 0
-        && apo_status.shm_ready
-    {
-        active_mode = "system-apo".to_string();
-        if let Some(view) = shm_guard.as_ref() {
+        && apo_status.shm_ready;
+    let apo_active = installed && apo_status.apo_stage == APO_STAGE_PROCESSING;
+    state.engine.set_system_apo_active(apo_active);
+
+    if installed && (active_mode == "idle" || (active_mode == "preview" && apo_active)) {
+        if active_mode == "idle" {
+            active_mode = "system-apo".to_string();
+        }
+        if !apo_status.live {
+            // Whatever is in shared memory is left over from earlier playback.
+            telemetry.input_momentary_lufs = -70.0;
+            telemetry.output_momentary_lufs = -70.0;
+            telemetry.output_short_term_lufs = -70.0;
+            telemetry.output_true_peak_dbtp = -120.0;
+            telemetry.agc_gain_db = 0.0;
+            telemetry.limiter_gr_db = 0.0;
+            telemetry.is_running = false;
+            telemetry.is_idle_silence = true;
+        } else if let Some(view) = shm_guard.as_ref() {
             let s = view.state();
             telemetry.input_momentary_lufs =
                 f32::from_bits(s.input_lufs_bits.load(Ordering::Relaxed));
@@ -216,7 +258,7 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
             telemetry.limiter_gr_db =
                 f32::from_bits(s.limiter_gr_db_bits.load(Ordering::Relaxed));
             telemetry.is_running = true;
-            telemetry.is_idle_silence = apo_status.apo_heartbeat == 0;
+            telemetry.is_idle_silence = false;
         }
     }
 
@@ -387,6 +429,7 @@ fn main() {
         .manage(AppState {
             engine: Arc::clone(&shared_engine),
             shm: Mutex::new(shm_view),
+            heartbeat: Mutex::new(HeartbeatWatch::default()),
             active_audio: Mutex::new(ActiveAudio::None),
         })
         .invoke_handler(tauri::generate_handler![

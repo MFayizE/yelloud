@@ -224,7 +224,11 @@ fn run_preview_loop(
                 }
             }
 
-            engine.process_interleaved_stereo(block);
+            // With the APO attached the tone is boosted downstream; doing it here too would apply
+            // the volume twice.
+            if !state.system_apo_active() {
+                engine.process_interleaved_stereo(block);
+            }
 
             if let Ok(ptr) = render.GetBuffer(avail as u32) {
                 let out = std::slice::from_raw_parts_mut(ptr as *mut f32, avail * 2);

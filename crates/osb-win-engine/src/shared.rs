@@ -28,6 +28,8 @@ pub struct SharedEngineState {
     bypass: AtomicBool,
     ceiling_dbtp: AtomicU32,
     exclusive_mode: AtomicBool,
+    /// The system APO already processes whatever this process plays.
+    system_apo_active: AtomicBool,
 
     running: AtomicBool,
     idle_silence: AtomicBool,
@@ -52,6 +54,7 @@ impl Default for SharedEngineState {
             bypass: AtomicBool::new(false),
             ceiling_dbtp: AtomicU32::new((-0.5_f32).to_bits()),
             exclusive_mode: AtomicBool::new(false),
+            system_apo_active: AtomicBool::new(false),
             running: AtomicBool::new(false),
             idle_silence: AtomicBool::new(true),
             input_lufs: AtomicU32::new((-70.0_f32).to_bits()),
@@ -111,6 +114,14 @@ impl SharedEngineState {
 
     pub fn exclusive_mode(&self) -> bool {
         self.exclusive_mode.load(Ordering::Relaxed)
+    }
+
+    pub fn set_system_apo_active(&self, active: bool) {
+        self.system_apo_active.store(active, Ordering::Relaxed);
+    }
+
+    pub fn system_apo_active(&self) -> bool {
+        self.system_apo_active.load(Ordering::Relaxed)
     }
 
     pub fn read_params(&self) -> BoosterParams {

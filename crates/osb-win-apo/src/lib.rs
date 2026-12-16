@@ -2,6 +2,9 @@
 //!
 //! Implements `IAudioProcessingObject`, `IAudioProcessingObjectConfiguration`,
 //! `IAudioProcessingObjectRT`, `IAudioSystemEffects`, and `IAudioSystemEffects2`.
+//!
+//! The audio engine only ever creates APOs through COM *aggregation*, so the object layout is
+//! written by hand: `windows-rs`' `#[implement]` macro cannot produce an aggregatable object.
 
 use osb_dsp::presets::Preset;
 use osb_dsp::{BoosterEngine, BoosterParams};
@@ -11,6 +14,7 @@ use std::ffi::c_void;
 use std::ptr::{copy_nonoverlapping, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows::core::{implement, Interface, GUID, HRESULT, PCWSTR};
+use windows_core::{ComObject, ComObjectInner, IUnknown, IUnknownImpl, IUnknown_Vtbl};
 use windows::Win32::Foundation::{
     BOOL, CLASS_E_CLASSNOTAVAILABLE, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HMODULE,
     S_FALSE, S_OK,
@@ -20,9 +24,11 @@ use windows::Win32::Media::Audio::Apo::{
     APO_CONNECTION_DESCRIPTOR, APO_CONNECTION_PROPERTY, APO_FLAG, APO_FLAG_BITSPERSAMPLE_MUST_MATCH,
     APO_FLAG_FRAMESPERSECOND_MUST_MATCH, APO_FLAG_INPLACE, APO_REG_PROPERTIES, BUFFER_SILENT,
     BUFFER_VALID, IAudioMediaType, IAudioProcessingObject, IAudioProcessingObjectConfiguration,
-    IAudioProcessingObjectConfiguration_Impl, IAudioProcessingObjectRT,
-    IAudioProcessingObjectRT_Impl, IAudioProcessingObject_Impl, IAudioSystemEffects,
-    IAudioSystemEffects2, IAudioSystemEffects2_Impl, IAudioSystemEffects_Impl,
+    IAudioProcessingObjectConfiguration_Impl, IAudioProcessingObjectConfiguration_Vtbl,
+    IAudioProcessingObjectRT, IAudioProcessingObjectRT_Impl, IAudioProcessingObjectRT_Vtbl,
+    IAudioProcessingObject_Impl, IAudioProcessingObject_Vtbl, IAudioSystemEffects,
+    IAudioSystemEffects2, IAudioSystemEffects2_Impl, IAudioSystemEffects2_Vtbl,
+    IAudioSystemEffects_Impl,
     UNCOMPRESSEDAUDIOFORMAT,
 };
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
@@ -114,23 +120,105 @@ impl Default for ApoState {
     }
 }
 
-#[implement(
-    IAudioProcessingObject,
-    IAudioProcessingObjectConfiguration,
-    IAudioProcessingObjectRT,
-    IAudioSystemEffects2,
-    IAudioSystemEffects
-)]
+/// Aggregatable COM object.
+///
+/// The vtable pointers must stay the first fields, in this order: an interface pointer handed to
+/// a client is the address of its slot, and the `OFFSET` in each `*_VTBL` static walks from that
+/// slot back to the start of the object.
+///
+/// Slot 0 is the *non-delegating* `IUnknown`, which owns the reference count and the real
+/// `QueryInterface`. Every other slot forwards its `IUnknown` methods to `outer`, the controlling
+/// unknown: the aggregator when there is one, otherwise slot 0.
+#[repr(C)]
 struct OpenSoundBoosterApo {
+    unknown: &'static IUnknown_Vtbl,
+    apo: &'static IAudioProcessingObject_Vtbl,
+    config: &'static IAudioProcessingObjectConfiguration_Vtbl,
+    rt: &'static IAudioProcessingObjectRT_Vtbl,
+    effects: &'static IAudioSystemEffects2_Vtbl,
+    refs: AtomicU32,
+    /// Not reference counted: an aggregated object must not hold a reference to its aggregator.
+    outer: *mut c_void,
     inner: UnsafeCell<ApoState>,
 }
 
-impl OpenSoundBoosterApo {
-    fn new() -> Self {
-        ACTIVE_OBJECTS.fetch_add(1, Ordering::SeqCst);
-        Self {
-            inner: UnsafeCell::new(ApoState::default()),
+static UNKNOWN_VTBL: IUnknown_Vtbl = IUnknown_Vtbl {
+    QueryInterface: inner_query_interface,
+    AddRef: inner_add_ref,
+    Release: inner_release,
+};
+static APO_VTBL: IAudioProcessingObject_Vtbl =
+    IAudioProcessingObject_Vtbl::new::<OpenSoundBoosterApo, -1>();
+static CONFIG_VTBL: IAudioProcessingObjectConfiguration_Vtbl =
+    IAudioProcessingObjectConfiguration_Vtbl::new::<OpenSoundBoosterApo, -2>();
+static RT_VTBL: IAudioProcessingObjectRT_Vtbl =
+    IAudioProcessingObjectRT_Vtbl::new::<OpenSoundBoosterApo, -3>();
+static EFFECTS_VTBL: IAudioSystemEffects2_Vtbl =
+    IAudioSystemEffects2_Vtbl::new::<OpenSoundBoosterApo, -4>();
+
+unsafe extern "system" fn inner_query_interface(
+    this: *mut c_void,
+    iid: *const GUID,
+    ppv: *mut *mut c_void,
+) -> HRESULT {
+    if iid.is_null() || ppv.is_null() {
+        return E_POINTER;
+    }
+    let slot = match *iid {
+        IUnknown::IID => 0,
+        IAudioProcessingObject::IID => 1,
+        IAudioProcessingObjectConfiguration::IID => 2,
+        IAudioProcessingObjectRT::IID => 3,
+        IAudioSystemEffects::IID | IAudioSystemEffects2::IID => 4,
+        _ => {
+            *ppv = null_mut();
+            return E_NOINTERFACE;
         }
+    };
+    let iface = (this as *mut *const IUnknown_Vtbl).add(slot);
+    // AddRef through the returned pointer, so slots 1.. count on the controlling unknown.
+    ((**iface).AddRef)(iface as *mut c_void);
+    *ppv = iface as *mut c_void;
+    S_OK
+}
+
+unsafe extern "system" fn inner_add_ref(this: *mut c_void) -> u32 {
+    let this = this as *const OpenSoundBoosterApo;
+    (*this).refs.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+unsafe extern "system" fn inner_release(this: *mut c_void) -> u32 {
+    let this = this as *mut OpenSoundBoosterApo;
+    let remaining = (*this).refs.fetch_sub(1, Ordering::AcqRel) - 1;
+    if remaining == 0 {
+        drop(Box::from_raw(this));
+    }
+    remaining
+}
+
+impl OpenSoundBoosterApo {
+    /// Allocates the object with one reference and returns its non-delegating `IUnknown`.
+    fn create(outer: Option<&IUnknown>) -> *mut c_void {
+        ACTIVE_OBJECTS.fetch_add(1, Ordering::SeqCst);
+        let this = Box::into_raw(Box::new(Self {
+            unknown: &UNKNOWN_VTBL,
+            apo: &APO_VTBL,
+            config: &CONFIG_VTBL,
+            rt: &RT_VTBL,
+            effects: &EFFECTS_VTBL,
+            refs: AtomicU32::new(1),
+            outer: outer.map_or(null_mut(), |o| o.as_raw()),
+            inner: UnsafeCell::new(ApoState::default()),
+        }));
+        if outer.is_none() {
+            unsafe { (*this).outer = this as *mut c_void };
+        }
+        this as *mut c_void
+    }
+
+    #[inline]
+    unsafe fn outer_vtbl(&self) -> &IUnknown_Vtbl {
+        &**(self.outer as *const *const IUnknown_Vtbl)
     }
 
     #[inline]
@@ -139,15 +227,77 @@ impl OpenSoundBoosterApo {
     }
 }
 
+/// Only here because `IUnknownImpl::to_object` is bounded on it.
+impl ComObjectInner for OpenSoundBoosterApo {
+    type Outer = Self;
+
+    fn into_object(self) -> ComObject<Self> {
+        unreachable!("OpenSoundBoosterApo is only created through its class factory")
+    }
+}
+
+/// `IUnknown` as seen through slots 1.., i.e. forwarded to the controlling unknown. The generated
+/// interface vtables call the first three methods; the rest only exist to satisfy the trait.
+impl IUnknownImpl for OpenSoundBoosterApo {
+    type Impl = Self;
+
+    unsafe fn QueryInterface(&self, iid: *const GUID, interface: *mut *mut c_void) -> HRESULT {
+        (self.outer_vtbl().QueryInterface)(self.outer, iid, interface)
+    }
+
+    fn AddRef(&self) -> u32 {
+        unsafe { (self.outer_vtbl().AddRef)(self.outer) }
+    }
+
+    unsafe fn Release(self_: *mut Self) -> u32 {
+        let outer = (*self_).outer;
+        let release = (*self_).outer_vtbl().Release;
+        release(outer)
+    }
+
+    fn get_impl(&self) -> &Self {
+        self
+    }
+
+    fn get_impl_mut(&mut self) -> &mut Self {
+        self
+    }
+
+    fn into_inner(self) -> Self {
+        self
+    }
+
+    fn is_reference_count_one(&self) -> bool {
+        self.refs.load(Ordering::Acquire) == 1
+    }
+
+    unsafe fn GetTrustLevel(&self, _value: *mut i32) -> HRESULT {
+        E_NOTIMPL
+    }
+
+    unsafe fn from_inner_ref(inner: &Self) -> &Self {
+        inner
+    }
+
+    fn to_object(&self) -> ComObject<Self>
+    where
+        Self: ComObjectInner<Outer = Self>,
+    {
+        unreachable!("OpenSoundBoosterApo is only created through its class factory")
+    }
+
+    const INNER_OFFSET_IN_POINTERS: usize = 0;
+}
+
 impl Drop for OpenSoundBoosterApo {
     fn drop(&mut self) {
         ACTIVE_OBJECTS.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-impl IAudioSystemEffects_Impl for OpenSoundBoosterApo_Impl {}
+impl IAudioSystemEffects_Impl for OpenSoundBoosterApo {}
 
-impl IAudioSystemEffects2_Impl for OpenSoundBoosterApo_Impl {
+impl IAudioSystemEffects2_Impl for OpenSoundBoosterApo {
     fn GetEffectsList(
         &self,
         ppeffectsids: *mut *mut GUID,
@@ -164,7 +314,7 @@ impl IAudioSystemEffects2_Impl for OpenSoundBoosterApo_Impl {
     }
 }
 
-impl IAudioProcessingObject_Impl for OpenSoundBoosterApo_Impl {
+impl IAudioProcessingObject_Impl for OpenSoundBoosterApo {
     fn Reset(&self) -> windows_core::Result<()> {
         let st = unsafe { self.state_mut() };
         if let Some(engine) = st.engine.as_mut() {
@@ -263,6 +413,7 @@ impl IAudioProcessingObject_Impl for OpenSoundBoosterApo_Impl {
             unsafe { opp.GetUncompressedAudioFormat(&mut opp_fmt)? };
             if (opp_fmt.fFramesPerSecond - fmt.fFramesPerSecond).abs() > 0.5
                 || opp_fmt.guidFormatType != fmt.guidFormatType
+                || opp_fmt.dwSamplesPerFrame != fmt.dwSamplesPerFrame
             {
                 return Err(APOERR_FORMAT_NOT_SUPPORTED.into());
             }
@@ -288,7 +439,7 @@ impl IAudioProcessingObject_Impl for OpenSoundBoosterApo_Impl {
     }
 }
 
-impl IAudioProcessingObjectConfiguration_Impl for OpenSoundBoosterApo_Impl {
+impl IAudioProcessingObjectConfiguration_Impl for OpenSoundBoosterApo {
     fn LockForProcess(
         &self,
         u32numinputconnections: u32,
@@ -313,13 +464,22 @@ impl IAudioProcessingObjectConfiguration_Impl for OpenSoundBoosterApo_Impl {
 
         unsafe {
             let in_desc = &*(*ppinputconnections);
-            let _out_desc = &*(*ppoutputconnections);
+            let out_desc = &*(*ppoutputconnections);
 
             if let Some(fmt_iface) = in_desc.pFormat.as_ref() {
                 let mut fmt = UNCOMPRESSEDAUDIOFORMAT::default();
                 fmt_iface.GetUncompressedAudioFormat(&mut fmt)?;
+                if let Some(out_iface) = out_desc.pFormat.as_ref() {
+                    // APOProcess copies `input channels * frames` samples to the output buffer,
+                    // so a narrower output would be overrun.
+                    let mut out_fmt = UNCOMPRESSEDAUDIOFORMAT::default();
+                    out_iface.GetUncompressedAudioFormat(&mut out_fmt)?;
+                    if out_fmt.dwSamplesPerFrame != fmt.dwSamplesPerFrame {
+                        return Err(APOERR_FORMAT_NOT_SUPPORTED.into());
+                    }
+                }
                 st.sample_rate = (fmt.fFramesPerSecond as f64).clamp(8000.0, 384000.0);
-                st.channels = (fmt.dwSamplesPerFrame as usize).clamp(1, 8);
+                st.channels = (fmt.dwSamplesPerFrame as usize).clamp(1, 16);
             }
         }
 
@@ -357,7 +517,7 @@ impl IAudioProcessingObjectConfiguration_Impl for OpenSoundBoosterApo_Impl {
     }
 }
 
-impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo_Impl {
+impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
     fn APOProcess(
         &self,
         u32numinputconnections: u32,
@@ -390,6 +550,11 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo_Impl {
                 }
             }
             out_prop.u32BufferFlags = BUFFER_SILENT;
+            // Keep the heartbeat moving so the UI can tell "attached, but silent" from "not attached".
+            if let Some(s) = st.shm.as_ref().map(|v| v.state()).filter(|s| s.is_valid()) {
+                s.apo_stage.store(7, Ordering::Relaxed);
+                s.heartbeat_counter.fetch_add(1, Ordering::Relaxed);
+            }
             return;
         }
 
@@ -530,15 +695,20 @@ impl IClassFactory_Impl for ApoClassFactory_Impl {
             punkouter.is_some(),
             riid_str
         ));
-        if punkouter.is_some() {
-            apo_log("CreateInstance: rejected CLASS_E_NOAGGREGATION");
-            return Err(windows::Win32::Foundation::CLASS_E_NOAGGREGATION.into());
-        }
         if riid.is_null() || ppvobject.is_null() {
             return Err(E_POINTER.into());
         }
-        let apo: IAudioProcessingObject = OpenSoundBoosterApo::new().into();
-        let hr = unsafe { apo.query(&*riid, ppvobject) };
+        unsafe { *ppvobject = null_mut() };
+        // COM rule: an aggregator may only ask for the non-delegating IUnknown.
+        if punkouter.is_some() && unsafe { *riid } != IUnknown::IID {
+            return Err(E_NOINTERFACE.into());
+        }
+        let hr = unsafe {
+            let unknown = OpenSoundBoosterApo::create(punkouter);
+            let hr = inner_query_interface(unknown, riid, ppvobject);
+            inner_release(unknown);
+            hr
+        };
         apo_log(&format!("CreateInstance: query hr=0x{:08X}", hr.0 as u32));
         hr.ok()
     }

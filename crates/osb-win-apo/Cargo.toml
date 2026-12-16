@@ -6,7 +6,8 @@ license.workspace = true
 description = "Native Windows COM Audio Processing Object (APO) DLL for system-wide boosting in audiodg.exe"
 
 [lib]
-crate-type = ["cdylib"]
+# `rlib` only so the integration tests can link against the DLL entry points.
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 osb-dsp = { path = "../osb-dsp" }

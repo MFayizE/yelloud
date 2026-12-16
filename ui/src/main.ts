@@ -20,6 +20,8 @@ interface ApoStatus {
   apo_sample_rate: number;
   apo_channels: number;
   apo_heartbeat: number;
+  /** Audio is passing through the APO right now. */
+  live: boolean;
 }
 
 interface EngineTelemetry {
@@ -155,18 +157,26 @@ function lufsPct(lufs: number): number {
 
 function applyApoStatus(apo: ApoStatus) {
   const ready = apo.com_registered && apo.hooked_endpoints > 0 && apo.shm_ready;
-  apoBanner.classList.toggle("ready", ready && !currentBypass);
-  apoBanner.classList.toggle("missing", !ready || currentBypass);
+  // Stage 1-2: Windows loaded the DLL and tried to create the APO, but never got to initialize it.
+  const rejected = ready && !apo.live && (apo.apo_stage === 1 || apo.apo_stage === 2);
+  const ok = ready && !rejected && !currentBypass;
+  apoBanner.classList.toggle("ready", ok);
+  apoBanner.classList.toggle("missing", !ok);
 
   if (currentBypass) {
     apoTitle.textContent = "Bypass is ON — Boosting & Mute Paused";
     apoDesc.textContent = "Click 'Bypass: ON' in the top-right to turn Bypass OFF so 0%–500% controls take effect.";
-  } else if (ready) {
-    apoTitle.textContent = `System APO Active (${apo.hooked_endpoints} playback device${apo.hooked_endpoints > 1 ? "s" : ""})`;
+  } else if (rejected) {
+    apoTitle.textContent = "System APO Failed to Start";
     apoDesc.textContent =
-      apo.apo_heartbeat > 0
-        ? `Live in Windows Audio Engine @ ${apo.apo_sample_rate} Hz (${apo.apo_channels}ch) — boosting Chrome, Spotify, VLC, and games.`
-        : `Registered (stage ${apo.apo_stage}). Play/restart audio in Chrome or refresh tab to attach stream.`;
+      "Windows could not start the booster, so audio is playing unchanged. Click 'Install / Repair APO' above, then play something again.";
+  } else if (ready && apo.live) {
+    apoTitle.textContent = `System APO Active (${apo.hooked_endpoints} playback device${apo.hooked_endpoints > 1 ? "s" : ""})`;
+    apoDesc.textContent = `Live in Windows Audio Engine @ ${apo.apo_sample_rate} Hz (${apo.apo_channels}ch) — boosting Chrome, Spotify, VLC, and games.`;
+  } else if (ready) {
+    apoTitle.textContent = "System APO Installed — Waiting for Audio";
+    apoDesc.textContent =
+      "Play something and this turns Active. If it stays like this while you hear sound, click 'Install / Repair APO' above.";
   } else {
     apoTitle.textContent = "System APO Not Registered Yet";
     apoDesc.textContent =
@@ -195,9 +205,9 @@ function applyTelemetry(t: EngineTelemetry, activeMode: string, apo: ApoStatus) 
   const driftLabel = document.getElementById("drift-readout")!;
   if (activeMode === "system-apo") {
     driftLabel.textContent =
-      apo.apo_sample_rate > 0
+      apo.live
         ? `APO Inline | ${apo.apo_sample_rate} Hz`
-        : "APO Inline (Zero Latency)";
+        : "APO Inline | no audio";
   } else {
     driftLabel.textContent = `Buffer ${t.buffer_fill_pct.toFixed(0)}% | Drift ${t.drift_ppm.toFixed(1)} ppm`;
   }
