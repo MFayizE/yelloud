@@ -2125,9 +2125,10 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "open-sound-booster-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "osb-dsp",
+ "osb-endpoints",
  "osb-shm",
  "osb-win-engine",
  "serde",
@@ -2136,7 +2137,6 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "windows 0.58.0",
- "winreg 0.52.0",
 ]
 
 [[package]]
@@ -2147,20 +2147,19 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "osb-apo-setup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
+ "osb-endpoints",
  "osb-shm",
+ "osb-win-engine",
  "serde",
  "serde_json",
- "windows 0.58.0",
- "windows-core 0.58.0",
- "winreg 0.52.0",
 ]
 
 [[package]]
 name = "osb-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "hound",
@@ -2169,28 +2168,39 @@ dependencies = [
 
 [[package]]
 name = "osb-dsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "osb-dsp-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "osb-dsp",
 ]
 
 [[package]]
+name = "osb-endpoints"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows 0.58.0",
+ "winreg 0.52.0",
+]
+
+[[package]]
 name = "osb-shm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows 0.58.0",
 ]
 
 [[package]]
 name = "osb-win-apo"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "osb-dsp",
  "osb-shm",
@@ -2200,11 +2210,11 @@ dependencies = [
 
 [[package]]
 name = "osb-win-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hound",
  "osb-dsp",
- "ringbuf",
+ "osb-shm",
  "serde",
  "thiserror 2.0.21",
  "windows 0.58.0",
@@ -2358,21 +2368,6 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "portable-atomic"
-version = "1.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
-
-[[package]]
-name = "portable-atomic-util"
-version = "0.2.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
-dependencies = [
- "portable-atomic",
 ]
 
 [[package]]
@@ -2530,17 +2525,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
-]
-
-[[package]]
-name = "ringbuf"
-version = "0.4.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe47b720588c8702e34b5979cb3271a8b1842c7cb6f57408efa70c779363488c"
-dependencies = [
- "crossbeam-utils",
- "portable-atomic",
- "portable-atomic-util",
 ]
 
 [[package]]

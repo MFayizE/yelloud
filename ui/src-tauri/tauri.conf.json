@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Open Sound Booster",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "org.opensoundbooster.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build && cargo build --release --manifest-path ../Cargo.toml -p osb-win-apo -p osb-apo-setup",
+    "beforeBuildCommand": "npm run build && node ../scripts/build-native.mjs",
     "frontendDist": "../dist"
   },
   "app": {
@@ -29,8 +29,8 @@
     "active": true,
     "targets": ["nsis", "msi"],
     "resources": {
-      "../../target/release/osb_win_apo.dll": "osb_win_apo.dll",
-      "../../target/release/osb-apo-setup.exe": "osb-apo-setup.exe"
+      "native/osb_win_apo.dll": "osb_win_apo.dll",
+      "native/osb-apo-setup.exe": "osb-apo-setup.exe"
     },
     "icon": [
       "icons/32x32.png",

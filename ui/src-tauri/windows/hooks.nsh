@@ -7,12 +7,17 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  DetailPrint "Installing Open Sound Booster System Audio Processing Object..."
+  DetailPrint "Setting up and testing your playback devices. Sound stops for a few seconds..."
   nsExec::ExecToLog '"$INSTDIR\osb-apo-setup.exe" install --dll-path "$INSTDIR\osb_win_apo.dll"'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Open Sound Booster is installed, but none of your playback devices could be set up. Click $\"Show details$\" in the installer to see why." /SD IDOK
+  ${EndIf}
   Delete "$INSTDIR\osb_win_apo.old.dll"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  DetailPrint "Restoring original Windows audio endpoints and uninstalling System APO..."
+  DetailPrint "Putting your playback devices back the way they were. Sound stops for a few seconds..."
   nsExec::ExecToLog '"$INSTDIR\osb-apo-setup.exe" uninstall'
+  Pop $0
 !macroend

@@ -1,0 +1,7 @@
+# Link the Visual C++ runtime statically. A clean Windows install has no VCRUNTIME140.dll, and
+# without it audiodg.exe cannot load the APO and the installer cannot even start.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

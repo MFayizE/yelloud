@@ -2,22 +2,31 @@
 //! aggregation. A plain, non-aggregated `CreateInstance` succeeding proves nothing about whether
 //! Windows will load the APO.
 
-use osb_shm::ShmView;
+use osb_shm::{OutputId, ShmView, STAGE_PROCESSING};
 use osb_win_apo::{DllGetClassObject, OSB_APO_CLSID};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Once;
 use windows::core::{implement, Interface, GUID, HRESULT};
-use windows::Win32::Foundation::{BOOL, E_NOINTERFACE, S_OK};
+use windows::Win32::Foundation::{BOOL, E_NOINTERFACE, E_NOTIMPL, S_OK};
 use windows::Win32::Media::Audio::Apo::*;
-use windows::Win32::Media::Audio::WAVEFORMATEX;
+use windows::Win32::Media::Audio::{PKEY_AudioEndpoint_GUID, WAVEFORMATEX};
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 use windows::Win32::System::Com::IClassFactory;
-use windows_core::{IUnknown, IUnknown_Vtbl};
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    IPropertyStore, IPropertyStore_Impl, PROPERTYKEY,
+};
+use windows_core::{IUnknown, IUnknown_Vtbl, PROPVARIANT};
 
 fn class_factory() -> IClassFactory {
+    static STATE_FILE: Once = Once::new();
+    STATE_FILE.call_once(|| {
+        let name = format!("osb-test-{}.shm", std::process::id());
+        std::env::set_var("OSB_STATE_FILE", std::env::temp_dir().join(name));
+    });
     unsafe {
         let mut out = null_mut();
         DllGetClassObject(&OSB_APO_CLSID, &IClassFactory::IID, &mut out).ok().unwrap();
@@ -199,6 +208,49 @@ fn mismatched_channel_counts_are_refused() {
     }
 }
 
+/// Property store of an endpoint that only knows its own GUID.
+#[implement(IPropertyStore)]
+struct EndpointProperties;
+
+const TEST_OUTPUT: &str = "{0B0B0B0B-1111-2222-3333-444444444444}";
+
+impl IPropertyStore_Impl for EndpointProperties_Impl {
+    fn GetCount(&self) -> windows_core::Result<u32> {
+        Ok(1)
+    }
+    fn GetAt(&self, _index: u32, _key: *mut PROPERTYKEY) -> windows_core::Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+    fn GetValue(&self, key: *const PROPERTYKEY) -> windows_core::Result<PROPVARIANT> {
+        let key = unsafe { &*key };
+        assert_eq!((key.fmtid, key.pid), (PKEY_AudioEndpoint_GUID.fmtid, 4));
+        Ok(PROPVARIANT::from(TEST_OUTPUT))
+    }
+    fn SetValue(&self, _k: *const PROPERTYKEY, _v: *const PROPVARIANT) -> windows_core::Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+    fn Commit(&self) -> windows_core::Result<()> {
+        Ok(())
+    }
+}
+
+/// Initializes the APO the way Windows does, for [`TEST_OUTPUT`].
+fn initialize(outer: &Outer) {
+    let init = APOInitSystemEffects2 {
+        APOInit: APOInitBaseStruct {
+            cbSize: std::mem::size_of::<APOInitSystemEffects2>() as u32,
+            clsid: OSB_APO_CLSID,
+        },
+        pAPOEndpointProperties: ManuallyDrop::new(Some(EndpointProperties.into())),
+        ..Default::default()
+    };
+    let bytes = unsafe {
+        std::slice::from_raw_parts(&init as *const _ as *const u8, std::mem::size_of_val(&init))
+    };
+    unsafe { outer.query::<IAudioProcessingObject>().Initialize(bytes).unwrap() };
+    drop(ManuallyDrop::into_inner(init.pAPOEndpointProperties));
+}
+
 /// RMS gain, in dB, that the APO applies to a -20 dBFS 1 kHz stereo tone.
 fn measured_gain_db(outer: &Outer) -> f32 {
     let config: IAudioProcessingObjectConfiguration = outer.query();
@@ -238,33 +290,19 @@ fn measured_gain_db(outer: &Outer) -> f32 {
     (10.0 * (out_sq.max(1e-20) / in_sq).log10()) as f32
 }
 
-/// The APO reads its settings from the real `state.shm`, so this overwrites the live ones while it
-/// runs (and puts them back). Run with `--ignored`.
 #[test]
-#[ignore = "temporarily changes the live booster settings"]
 fn volume_reaches_the_audio() {
-    struct Restore(ShmView, [u8; 4096]);
-    impl Restore {
-        fn bytes(view: &ShmView) -> *mut u8 {
-            view.state() as *const _ as *mut u8
-        }
-    }
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let len = std::mem::size_of_val(self.0.state());
-            unsafe { std::ptr::copy_nonoverlapping(self.1.as_ptr(), Self::bytes(&self.0), len) };
-        }
-    }
-    let view = ShmView::open(false).expect("state.shm (install the APO first)");
-    let mut saved = [0_u8; 4096];
-    let len = std::mem::size_of_val(view.state());
-    unsafe { std::ptr::copy_nonoverlapping(Restore::bytes(&view), saved.as_mut_ptr(), len) };
-    let live = Restore(view, saved);
-    let state = live.0.state();
+    let factory = class_factory();
+    let view = ShmView::open(true).expect("state file");
+    let state = view.state();
 
     let outer = Outer::new();
-    outer.aggregate(&class_factory());
-    unsafe { outer.query::<IAudioProcessingObject>().Initialize(&[]).unwrap() };
+    outer.aggregate(&factory);
+    initialize(&outer);
+    let output = state
+        .output(OutputId::parse(TEST_OUTPUT).unwrap())
+        .expect("the APO must report under the device it was created for");
+    let beats = output.heartbeat.load(Ordering::Relaxed);
 
     state.set_bypass(false);
     state.set_preset_id(1);
@@ -280,6 +318,9 @@ fn volume_reaches_the_audio() {
     let at_200 = gain_at(200.0);
     assert!(at_200 > 6.0);
     assert!(gain_at(500.0) > at_200);
+
+    assert_eq!(output.stage.load(Ordering::Relaxed), STAGE_PROCESSING);
+    assert_eq!(output.heartbeat.load(Ordering::Relaxed), beats + 5 * 200);
 
     state.set_bypass(true);
     assert!(gain_at(0.0).abs() < 0.1, "bypass must pass audio through untouched");

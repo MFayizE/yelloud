@@ -3,7 +3,7 @@
 use osb_dsp::presets::Preset;
 use osb_dsp::{BoosterParams, MeterSnapshot};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct EngineTelemetry {
@@ -14,12 +14,8 @@ pub struct EngineTelemetry {
     pub agc_gain_db: f32,
     pub limiter_gr_db: f32,
     pub volume_percent: f32,
-    pub buffer_fill_pct: f32,
-    pub drift_ppm: f32,
     pub is_running: bool,
     pub is_idle_silence: bool,
-    pub underruns: u64,
-    pub overruns: u64,
 }
 
 pub struct SharedEngineState {
@@ -27,7 +23,6 @@ pub struct SharedEngineState {
     preset_id: AtomicU32,
     bypass: AtomicBool,
     ceiling_dbtp: AtomicU32,
-    exclusive_mode: AtomicBool,
     /// The system APO already processes whatever this process plays.
     system_apo_active: AtomicBool,
 
@@ -40,10 +35,6 @@ pub struct SharedEngineState {
     true_peak_dbtp: AtomicU32,
     agc_gain_db: AtomicU32,
     limiter_gr_db: AtomicU32,
-    buffer_fill_pct: AtomicU32,
-    drift_ppm: AtomicU32,
-    underruns: AtomicU64,
-    overruns: AtomicU64,
 }
 
 impl Default for SharedEngineState {
@@ -53,7 +44,6 @@ impl Default for SharedEngineState {
             preset_id: AtomicU32::new(Preset::CleanBoost as u32),
             bypass: AtomicBool::new(false),
             ceiling_dbtp: AtomicU32::new((-0.5_f32).to_bits()),
-            exclusive_mode: AtomicBool::new(false),
             system_apo_active: AtomicBool::new(false),
             running: AtomicBool::new(false),
             idle_silence: AtomicBool::new(true),
@@ -63,10 +53,6 @@ impl Default for SharedEngineState {
             true_peak_dbtp: AtomicU32::new((-120.0_f32).to_bits()),
             agc_gain_db: AtomicU32::new(0.0_f32.to_bits()),
             limiter_gr_db: AtomicU32::new(0.0_f32.to_bits()),
-            buffer_fill_pct: AtomicU32::new(50.0_f32.to_bits()),
-            drift_ppm: AtomicU32::new(0.0_f32.to_bits()),
-            underruns: AtomicU64::new(0),
-            overruns: AtomicU64::new(0),
         }
     }
 }
@@ -108,14 +94,6 @@ impl SharedEngineState {
             .store(ceiling.clamp(-6.0, -0.05).to_bits(), Ordering::Relaxed);
     }
 
-    pub fn set_exclusive_mode(&self, exclusive: bool) {
-        self.exclusive_mode.store(exclusive, Ordering::Relaxed);
-    }
-
-    pub fn exclusive_mode(&self) -> bool {
-        self.exclusive_mode.load(Ordering::Relaxed)
-    }
-
     pub fn set_system_apo_active(&self, active: bool) {
         self.system_apo_active.store(active, Ordering::Relaxed);
     }
@@ -141,20 +119,7 @@ impl SharedEngineState {
         self.idle_silence.store(idle, Ordering::Relaxed);
     }
 
-    pub fn inc_underrun(&self) {
-        self.underruns.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn inc_overrun(&self) {
-        self.overruns.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn reset_counters(&self) {
-        self.underruns.store(0, Ordering::Relaxed);
-        self.overruns.store(0, Ordering::Relaxed);
-    }
-
-    pub fn publish_meters(&self, m: MeterSnapshot, buffer_fill_pct: f32, drift_ppm: f32) {
+    pub fn publish_meters(&self, m: MeterSnapshot) {
         self.input_lufs
             .store(m.input_momentary_lufs.to_bits(), Ordering::Relaxed);
         self.output_lufs
@@ -167,9 +132,6 @@ impl SharedEngineState {
             .store(m.agc_gain_db.to_bits(), Ordering::Relaxed);
         self.limiter_gr_db
             .store(m.limiter_gr_db.to_bits(), Ordering::Relaxed);
-        self.buffer_fill_pct
-            .store(buffer_fill_pct.to_bits(), Ordering::Relaxed);
-        self.drift_ppm.store(drift_ppm.to_bits(), Ordering::Relaxed);
     }
 
     pub fn telemetry(&self) -> EngineTelemetry {
@@ -181,12 +143,8 @@ impl SharedEngineState {
             agc_gain_db: f32::from_bits(self.agc_gain_db.load(Ordering::Relaxed)),
             limiter_gr_db: f32::from_bits(self.limiter_gr_db.load(Ordering::Relaxed)),
             volume_percent: self.volume_percent(),
-            buffer_fill_pct: f32::from_bits(self.buffer_fill_pct.load(Ordering::Relaxed)),
-            drift_ppm: f32::from_bits(self.drift_ppm.load(Ordering::Relaxed)),
             is_running: self.running.load(Ordering::Relaxed),
             is_idle_silence: self.idle_silence.load(Ordering::Relaxed),
-            underruns: self.underruns.load(Ordering::Relaxed),
-            overruns: self.overruns.load(Ordering::Relaxed),
         }
     }
 }

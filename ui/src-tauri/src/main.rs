@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osb_dsp::presets::Preset;
-use osb_shm::ShmView;
+use osb_endpoints::{Attacher, Endpoint, WindowsRegistry};
+use osb_shm::{OutputId, ShmView, STAGE_PROCESSING};
 use osb_win_engine::{
-    list_render_devices, AudioBridge, AudioDeviceInfo, BridgeConfig, EngineTelemetry,
-    PreviewPlayer, PreviewSource, SharedEngineState,
+    default_render_id, list_render_devices, AudioDeviceInfo, EngineTelemetry, PreviewPlayer,
+    PreviewSource, SharedEngineState,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -18,48 +19,71 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
-use winreg::RegKey;
-
-const APO_CLSID: &str = "{7E5A9B2C-4F18-4D9A-9C3E-8B7F2A1D6E40}";
-const KEY_EFX_SINGLE: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
-const KEY_EFX_LIST: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15";
-
-/// `apo_stage` value once the APO is processing audio.
-const APO_STAGE_PROCESSING: u32 = 7;
 
 /// Tells whether audio is flowing through the APO right now. `state.shm` outlives reboots and
 /// reinstalls, so its contents alone (including a non-zero heartbeat) prove nothing: only a
 /// heartbeat that is still moving does.
 #[derive(Default)]
 struct HeartbeatWatch {
-    last: Option<u64>,
+    last: Option<(OutputId, u64)>,
     moved_at: Option<Instant>,
 }
 
 impl HeartbeatWatch {
-    fn observe(&mut self, heartbeat: u64) -> bool {
-        if self.last.is_some_and(|last| last != heartbeat) {
-            self.moved_at = Some(Instant::now());
+    fn observe(&mut self, output: OutputId, heartbeat: u64) -> bool {
+        match self.last {
+            Some((id, last)) if id == output && last != heartbeat => {
+                self.moved_at = Some(Instant::now());
+            }
+            Some((id, _)) if id != output => self.moved_at = None,
+            _ => {}
         }
-        self.last = Some(heartbeat);
+        self.last = Some((output, heartbeat));
         self.moved_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(1500))
+    }
+}
+
+/// How Windows is configured. Reading it takes far longer than reading meters, and the window asks
+/// for those many times a second.
+struct SystemView {
+    read_at: Instant,
+    registered: bool,
+    effects_allowed: bool,
+    endpoints: Vec<Endpoint>,
+    default_output: Option<OutputId>,
+}
+
+impl SystemView {
+    fn read() -> Self {
+        let attacher = Attacher::new(WindowsRegistry);
+        Self {
+            registered: attacher.is_registered(),
+            effects_allowed: attacher.effects_allowed(),
+            endpoints: attacher.endpoints(),
+            default_output: default_render_id().ok().and_then(|id| OutputId::parse(&id)),
+            read_at: Instant::now(),
+        }
+    }
+
+    fn refresh(&mut self) {
+        if self.read_at.elapsed() > Duration::from_secs(1) {
+            *self = Self::read();
+        }
     }
 }
 
 struct AppState {
     engine: Arc<SharedEngineState>,
     shm: Mutex<Option<ShmView>>,
+    system: Mutex<SystemView>,
     heartbeat: Mutex<HeartbeatWatch>,
     active_audio: Mutex<ActiveAudio>,
 }
 
-#[allow(dead_code)]
 enum ActiveAudio {
     None,
-    Bridge(AudioBridge),
-    Preview(PreviewPlayer),
+    Preview(#[allow(dead_code)] PreviewPlayer),
 }
 
 impl ActiveAudio {
@@ -70,7 +94,6 @@ impl ActiveAudio {
     fn mode_name(&self) -> &'static str {
         match self {
             ActiveAudio::None => "idle",
-            ActiveAudio::Bridge(_) => "bridge",
             ActiveAudio::Preview(_) => "preview",
         }
     }
@@ -95,7 +118,6 @@ struct UiSettingsSnapshot {
     preset_id: u32,
     bypass: bool,
     ceiling_dbtp: f32,
-    exclusive_mode: bool,
     active_mode: String,
     apo_status: ApoStatus,
     telemetry: EngineTelemetry,
@@ -111,85 +133,50 @@ fn preset_from_id(id: u32) -> Preset {
     }
 }
 
-fn read_apo_status(shm_guard: &mut Option<ShmView>, watch: &mut HeartbeatWatch) -> ApoStatus {
+fn read_apo_status(
+    shm_guard: &mut Option<ShmView>,
+    system: &SystemView,
+    watch: &mut HeartbeatWatch,
+) -> ApoStatus {
     if shm_guard.is_none() {
         *shm_guard = ShmView::open(false);
     }
-
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let com_registered = hklm
-        .open_subkey_with_flags(format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}"), KEY_READ)
-        .is_ok();
-    let protected_dg_disabled = hklm
-        .open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Audio", KEY_READ)
-        .and_then(|k| k.get_value::<u32, _>("DisableProtectedAudioDG"))
-        .unwrap_or(0)
-        == 1;
-
-    let mut hooked_endpoints = 0_usize;
-    if let Ok(render_root) = hklm.open_subkey_with_flags(
-        r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render",
-        KEY_READ,
-    ) {
-        for ep in render_root.enum_keys().flatten() {
-            let ok_state = render_root
-                .open_subkey_with_flags(&ep, KEY_READ)
-                .and_then(|k| k.get_value::<u32, _>("DeviceState"))
-                .unwrap_or(0)
-                == 1;
-            if !ok_state {
-                continue;
-            }
-            if let Ok(fx) = render_root.open_subkey_with_flags(format!(r"{ep}\FxProperties"), KEY_READ)
-            {
-                let hit_single = fx
-                    .get_value::<String, _>(KEY_EFX_SINGLE)
-                    .map(|s| s.eq_ignore_ascii_case(APO_CLSID))
-                    .unwrap_or(false);
-                let hit_list = fx
-                    .get_raw_value(KEY_EFX_LIST)
-                    .map(|raw| {
-                        let s = String::from_utf16_lossy(
-                            &raw.bytes
-                                .chunks_exact(2)
-                                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                                .collect::<Vec<_>>(),
-                        );
-                        s.to_ascii_uppercase().contains(&APO_CLSID.to_ascii_uppercase())
-                    })
-                    .unwrap_or(false);
-                if hit_single || hit_list {
-                    hooked_endpoints += 1;
-                }
-            }
-        }
-    }
-
-    let (shm_ready, apo_stage, apo_sample_rate, apo_channels, apo_heartbeat) = match shm_guard.as_ref() {
-        Some(v) if v.state().is_valid() => {
-            let s = v.state();
-            (
-                true,
-                s.apo_stage.load(Ordering::Relaxed),
-                s.apo_sample_rate.load(Ordering::Relaxed),
-                s.apo_channels.load(Ordering::Relaxed),
-                s.heartbeat_counter.load(Ordering::Relaxed),
-            )
-        }
-        _ => (false, 0, 0, 0, 0),
+    let attached = |e: &&Endpoint| e.active && !e.attached.is_empty();
+    let mut status = ApoStatus {
+        com_registered: system.registered,
+        protected_dg_disabled: system.effects_allowed,
+        shm_ready: false,
+        hooked_endpoints: system.endpoints.iter().filter(attached).count(),
+        apo_stage: 0,
+        apo_sample_rate: 0,
+        apo_channels: 0,
+        apo_heartbeat: 0,
+        live: false,
     };
+    let Some(s) = shm_guard.as_ref().map(ShmView::state).filter(|s| s.is_valid()) else {
+        return status;
+    };
+    status.shm_ready = true;
+    status.apo_stage = s.apo_stage.load(Ordering::Relaxed);
 
-    ApoStatus {
-        com_registered,
-        protected_dg_disabled,
-        shm_ready,
-        hooked_endpoints,
-        apo_stage,
-        apo_sample_rate,
-        apo_channels,
-        apo_heartbeat,
-        live: watch.observe(apo_heartbeat),
-    }
+    let Some(id) = system.default_output else {
+        return status;
+    };
+    let heartbeat = match s.output(id) {
+        Some(output) => {
+            // Stages 1 and 2 mean that the most recent attempt to load the APO went wrong.
+            if !(1..=2).contains(&status.apo_stage) {
+                status.apo_stage = output.stage.load(Ordering::Relaxed);
+            }
+            status.apo_sample_rate = output.sample_rate.load(Ordering::Relaxed);
+            status.apo_channels = output.channels.load(Ordering::Relaxed);
+            output.heartbeat.load(Ordering::Relaxed)
+        }
+        None => 0,
+    };
+    status.apo_heartbeat = heartbeat;
+    status.live = watch.observe(id, heartbeat);
+    status
 }
 
 fn sync_params_to_shm(state: &AppState) {
@@ -222,12 +209,14 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
 
     let mut shm_guard = state.shm.lock().unwrap_or_else(|e| e.into_inner());
     let mut watch = state.heartbeat.lock().unwrap_or_else(|e| e.into_inner());
-    let apo_status = read_apo_status(&mut shm_guard, &mut watch);
+    let mut system = state.system.lock().unwrap_or_else(|e| e.into_inner());
+    system.refresh();
+    let apo_status = read_apo_status(&mut shm_guard, &system, &mut watch);
 
     let installed = apo_status.com_registered
         && apo_status.hooked_endpoints > 0
         && apo_status.shm_ready;
-    let apo_active = installed && apo_status.apo_stage == APO_STAGE_PROCESSING;
+    let apo_active = installed && apo_status.apo_stage == STAGE_PROCESSING;
     state.engine.set_system_apo_active(apo_active);
 
     if installed && (active_mode == "idle" || (active_mode == "preview" && apo_active)) {
@@ -244,8 +233,10 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
             telemetry.limiter_gr_db = 0.0;
             telemetry.is_running = false;
             telemetry.is_idle_silence = true;
-        } else if let Some(view) = shm_guard.as_ref() {
-            let s = view.state();
+        } else if let Some(s) = shm_guard
+            .as_ref()
+            .and_then(|v| v.state().output(system.default_output?))
+        {
             telemetry.input_momentary_lufs =
                 f32::from_bits(s.input_lufs_bits.load(Ordering::Relaxed));
             telemetry.output_momentary_lufs =
@@ -267,7 +258,6 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
         preset_id: params.preset as u32,
         bypass: params.bypass,
         ceiling_dbtp: params.ceiling_dbtp,
-        exclusive_mode: state.engine.exclusive_mode(),
         active_mode,
         apo_status,
         telemetry,
@@ -303,11 +293,6 @@ fn set_bypass(bypass: bool, state: State<'_, AppState>) {
 fn set_ceiling(ceiling_dbtp: f32, state: State<'_, AppState>) {
     state.engine.set_ceiling_dbtp(ceiling_dbtp);
     sync_params_to_shm(&state);
-}
-
-#[tauri::command]
-fn set_exclusive_mode(exclusive: bool, state: State<'_, AppState>) {
-    state.engine.set_exclusive_mode(exclusive);
 }
 
 #[tauri::command]
@@ -361,27 +346,6 @@ fn repair_system_apo() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn start_bridge(
-    source_device_id: String,
-    target_device_id: String,
-    latency_ms: f32,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let mut guard = state.active_audio.lock().map_err(|e| e.to_string())?;
-    guard.stop();
-
-    let cfg = BridgeConfig {
-        source_device_id,
-        target_device_id,
-        latency_ms,
-        exclusive_mode: state.engine.exclusive_mode(),
-    };
-    let bridge = AudioBridge::start(cfg, Arc::clone(&state.engine)).map_err(|e| e.to_string())?;
-    *guard = ActiveAudio::Bridge(bridge);
-    Ok(())
-}
-
-#[tauri::command]
 fn start_preview(target_device_id: String, state: State<'_, AppState>) -> Result<(), String> {
     let mut guard = state.active_audio.lock().map_err(|e| e.to_string())?;
     guard.stop();
@@ -429,6 +393,7 @@ fn main() {
         .manage(AppState {
             engine: Arc::clone(&shared_engine),
             shm: Mutex::new(shm_view),
+            system: Mutex::new(SystemView::read()),
             heartbeat: Mutex::new(HeartbeatWatch::default()),
             active_audio: Mutex::new(ActiveAudio::None),
         })
@@ -439,9 +404,7 @@ fn main() {
             set_preset,
             set_bypass,
             set_ceiling,
-            set_exclusive_mode,
             repair_system_apo,
-            start_bridge,
             start_preview,
             stop_audio,
         ])

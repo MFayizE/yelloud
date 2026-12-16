@@ -8,19 +8,20 @@
 
 use osb_dsp::presets::Preset;
 use osb_dsp::{BoosterEngine, BoosterParams};
-use osb_shm::ShmView;
+use osb_shm::{OutputId, OutputState, ShmView, STAGE_PROCESSING};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::{copy_nonoverlapping, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
-use windows::core::{implement, Interface, GUID, HRESULT, PCWSTR};
+use windows::core::{implement, Interface, BSTR, GUID, HRESULT, PCWSTR};
 use windows_core::{ComObject, ComObjectInner, IUnknown, IUnknownImpl, IUnknown_Vtbl};
 use windows::Win32::Foundation::{
     BOOL, CLASS_E_CLASSNOTAVAILABLE, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HMODULE,
     S_FALSE, S_OK,
 };
 use windows::Win32::Media::Audio::Apo::{
-    APOERR_APO_LOCKED, APOERR_FORMAT_NOT_SUPPORTED, APOERR_NOT_INITIALIZED, APO_BUFFER_FLAGS,
+    APOERR_APO_LOCKED, APOERR_FORMAT_NOT_SUPPORTED, APOERR_NOT_INITIALIZED,
+    APOInitSystemEffects, APO_BUFFER_FLAGS,
     APO_CONNECTION_DESCRIPTOR, APO_CONNECTION_PROPERTY, APO_FLAG, APO_FLAG_BITSPERSAMPLE_MUST_MATCH,
     APO_FLAG_FRAMESPERSECOND_MUST_MATCH, APO_FLAG_INPLACE, APO_REG_PROPERTIES, BUFFER_SILENT,
     BUFFER_VALID, IAudioMediaType, IAudioProcessingObject, IAudioProcessingObjectConfiguration,
@@ -31,6 +32,7 @@ use windows::Win32::Media::Audio::Apo::{
     IAudioSystemEffects_Impl,
     UNCOMPRESSEDAUDIOFORMAT,
 };
+use windows::Win32::Media::Audio::PKEY_AudioEndpoint_GUID;
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 use windows::Win32::System::Com::{
     CoTaskMemAlloc, IClassFactory, IClassFactory_Impl,
@@ -49,6 +51,21 @@ fn record_stage(stage: u32) {
             s.apo_stage.store(stage, Ordering::Relaxed);
         }
     }
+}
+
+/// The device this instance was created for. Every version of the initialization structure starts
+/// with the fields of `APOInitSystemEffects`.
+unsafe fn output_id_from_init(size: u32, data: *const u8) -> Option<OutputId> {
+    if data.is_null() || (size as usize) < std::mem::size_of::<APOInitSystemEffects>() {
+        return None;
+    }
+    let init = &*(data as *const APOInitSystemEffects);
+    let value = init
+        .pAPOEndpointProperties
+        .as_ref()?
+        .GetValue(&PKEY_AudioEndpoint_GUID)
+        .ok()?;
+    OutputId::parse(&BSTR::try_from(&value).ok()?.to_string())
 }
 
 fn apo_log(msg: &str) {
@@ -104,6 +121,23 @@ struct ApoState {
     engine: Option<BoosterEngine>,
     shm: Option<ShmView>,
     shm_retry_counter: u32,
+    output: OutputId,
+}
+
+impl ApoState {
+    /// This device's block in shared memory.
+    fn output(&self) -> Option<&OutputState> {
+        let state = self.shm.as_ref()?.state();
+        state.is_valid().then(|| state.output(self.output))?
+    }
+
+    fn claim_output(&self, stage: u32) {
+        if let Some(state) = self.shm.as_ref().map(ShmView::state).filter(|s| s.is_valid()) {
+            if let Some(output) = state.claim_output(self.output) {
+                output.stage.store(stage, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 impl Default for ApoState {
@@ -116,6 +150,7 @@ impl Default for ApoState {
             engine: None,
             shm: ShmView::open(false),
             shm_retry_counter: 0,
+            output: OutputId::UNKNOWN,
         }
     }
 }
@@ -367,14 +402,16 @@ impl IAudioProcessingObject_Impl for OpenSoundBoosterApo {
         }
     }
 
-    fn Initialize(&self, cbdatasize: u32, _pbydata: *const u8) -> windows_core::Result<()> {
+    fn Initialize(&self, cbdatasize: u32, pbydata: *const u8) -> windows_core::Result<()> {
         record_stage(4);
         apo_log(&format!("Initialize: cbdatasize={cbdatasize}"));
         let st = unsafe { self.state_mut() };
         st.initialized = true;
+        st.output = unsafe { output_id_from_init(cbdatasize, pbydata) }.unwrap_or(OutputId::UNKNOWN);
         if st.shm.is_none() {
             st.shm = ShmView::open(false);
         }
+        st.claim_output(4);
         Ok(())
     }
 
@@ -490,9 +527,6 @@ impl IAudioProcessingObjectConfiguration_Impl for OpenSoundBoosterApo {
         if let Some(shm) = st.shm.as_ref() {
             let s = shm.state();
             if s.is_valid() {
-                s.apo_sample_rate
-                    .store(st.sample_rate as u32, Ordering::Relaxed);
-                s.apo_channels.store(st.channels as u32, Ordering::Relaxed);
                 engine.apply_params(BoosterParams {
                     volume_percent: s.volume_percent(),
                     preset: preset_from_id(s.preset_id()),
@@ -502,6 +536,11 @@ impl IAudioProcessingObjectConfiguration_Impl for OpenSoundBoosterApo {
             }
         }
 
+        st.claim_output(6);
+        if let Some(output) = st.output() {
+            output.sample_rate.store(st.sample_rate as u32, Ordering::Relaxed);
+            output.channels.store(st.channels as u32, Ordering::Relaxed);
+        }
         st.engine = Some(engine);
         st.locked = true;
         record_stage(6);
@@ -551,9 +590,9 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
             }
             out_prop.u32BufferFlags = BUFFER_SILENT;
             // Keep the heartbeat moving so the UI can tell "attached, but silent" from "not attached".
-            if let Some(s) = st.shm.as_ref().map(|v| v.state()).filter(|s| s.is_valid()) {
-                s.apo_stage.store(7, Ordering::Relaxed);
-                s.heartbeat_counter.fetch_add(1, Ordering::Relaxed);
+            if let Some(output) = st.output() {
+                output.stage.store(STAGE_PROCESSING, Ordering::Relaxed);
+                output.heartbeat.fetch_add(1, Ordering::Relaxed);
             }
             return;
         }
@@ -570,17 +609,18 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
                 copy_nonoverlapping(in_ptr, out_ptr, total_samples);
             }
 
-            let Some(engine) = st.engine.as_mut() else {
-                return;
-            };
-
             // Lazily retry opening shared state if installer created it after audiodg started
             if st.shm.is_none() {
                 st.shm_retry_counter = st.shm_retry_counter.wrapping_add(1);
                 if st.shm_retry_counter % 100 == 0 {
                     st.shm = ShmView::open(false);
+                    st.claim_output(6);
                 }
             }
+
+            let Some(engine) = st.engine.as_mut() else {
+                return;
+            };
 
             if let Some(shm) = st.shm.as_ref() {
                 let s = shm.state();
@@ -639,28 +679,20 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
                 }
             }
 
-            if let Some(shm) = st.shm.as_ref() {
-                let s = shm.state();
-                if s.is_valid() {
-                    let m = engine.meters();
-                    s.input_lufs_bits
-                        .store(m.input_momentary_lufs.to_bits(), Ordering::Relaxed);
-                    s.output_lufs_bits
-                        .store(m.output_momentary_lufs.to_bits(), Ordering::Relaxed);
-                    s.short_term_lufs_bits
-                        .store(m.output_short_term_lufs.to_bits(), Ordering::Relaxed);
-                    s.true_peak_dbtp_bits
-                        .store(m.output_true_peak_dbtp.to_bits(), Ordering::Relaxed);
-                    s.agc_gain_db_bits
-                        .store(m.agc_gain_db.to_bits(), Ordering::Relaxed);
-                    s.limiter_gr_db_bits
-                        .store(m.limiter_gr_db.to_bits(), Ordering::Relaxed);
-                    s.apo_sample_rate
-                        .store(st.sample_rate as u32, Ordering::Relaxed);
-                    s.apo_channels.store(st.channels as u32, Ordering::Relaxed);
-                    s.apo_stage.store(7, Ordering::Relaxed);
-                    s.heartbeat_counter.fetch_add(1, Ordering::Relaxed);
+            let m = engine.meters();
+            if let Some(output) = st.output() {
+                for (field, value) in [
+                    (&output.input_lufs_bits, m.input_momentary_lufs),
+                    (&output.output_lufs_bits, m.output_momentary_lufs),
+                    (&output.short_term_lufs_bits, m.output_short_term_lufs),
+                    (&output.true_peak_dbtp_bits, m.output_true_peak_dbtp),
+                    (&output.agc_gain_db_bits, m.agc_gain_db),
+                    (&output.limiter_gr_db_bits, m.limiter_gr_db),
+                ] {
+                    field.store(value.to_bits(), Ordering::Relaxed);
                 }
+                output.stage.store(STAGE_PROCESSING, Ordering::Relaxed);
+                output.heartbeat.fetch_add(1, Ordering::Relaxed);
             }
         }
     }

@@ -146,24 +146,15 @@
             </div>
 
             <details class="advanced-routing">
-              <summary>Optional: Virtual Device Bridge &amp; Device List</summary>
+              <summary>Test tone device</summary>
               <div class="advanced-body">
                 <div class="field">
                   <label for="target-device">Physical Output</label>
                   <select id="target-device"></select>
                 </div>
-                <div class="field">
-                  <label for="source-device">Virtual Source Endpoint</label>
-                  <select id="source-device"></select>
-                </div>
                 <div class="row-controls">
-                  <label class="checkbox">
-                    <input type="checkbox" id="chk-exclusive" />
-                    <span>WASAPI Exclusive Output</span>
-                  </label>
                   <button class="btn-link" id="btn-refresh-devices">Refresh</button>
                 </div>
-                <button class="btn btn-primary" id="btn-start-bridge">Start Virtual Bridge</button>
               </div>
             </details>
             <p class="error-msg" id="error-msg"></p>

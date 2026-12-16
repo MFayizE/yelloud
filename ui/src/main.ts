@@ -32,12 +32,8 @@ interface EngineTelemetry {
   agc_gain_db: number;
   limiter_gr_db: number;
   volume_percent: number;
-  buffer_fill_pct: number;
-  drift_ppm: number;
   is_running: boolean;
   is_idle_silence: boolean;
-  underruns: number;
-  overruns: number;
 }
 
 interface UiSnapshot {
@@ -45,7 +41,6 @@ interface UiSnapshot {
   preset_id: number;
   bypass: boolean;
   ceiling_dbtp: number;
-  exclusive_mode: boolean;
   active_mode: string;
   apo_status: ApoStatus;
   telemetry: EngineTelemetry;
@@ -60,10 +55,7 @@ const btnBypass = document.getElementById("btn-bypass")!;
 const statusDot = document.getElementById("status-dot")!;
 const modeBadge = document.getElementById("mode-badge")!;
 const targetSelect = document.getElementById("target-device") as HTMLSelectElement;
-const sourceSelect = document.getElementById("source-device") as HTMLSelectElement;
-const chkExclusive = document.getElementById("chk-exclusive") as HTMLInputElement;
 const ceilingSelect = document.getElementById("ceiling-select") as HTMLSelectElement;
-const btnStartBridge = document.getElementById("btn-start-bridge")!;
 const btnPreview = document.getElementById("btn-preview")!;
 const btnStop = document.getElementById("btn-stop")!;
 const btnRepairApo = document.getElementById("btn-repair-apo")!;
@@ -120,31 +112,13 @@ async function refreshDevices() {
   try {
     const devices = await invoke<AudioDeviceInfo[]>("get_devices");
     targetSelect.innerHTML = "";
-    sourceSelect.innerHTML = "";
 
-    const virtuals = devices.filter((d) => d.is_virtual);
-    const physicals = devices.filter((d) => !d.is_virtual);
-
-    for (const dev of physicals.length ? physicals : devices) {
+    for (const dev of devices) {
       const opt = document.createElement("option");
       opt.value = dev.id;
       opt.textContent = `${dev.name}${dev.is_default ? " (Default)" : ""} — ${dev.sample_rate} Hz`;
       if (dev.is_default) opt.selected = true;
       targetSelect.appendChild(opt);
-    }
-
-    if (virtuals.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "None installed (System APO mode active)";
-      sourceSelect.appendChild(opt);
-    } else {
-      for (const dev of virtuals) {
-        const opt = document.createElement("option");
-        opt.value = dev.id;
-        opt.textContent = `${dev.name} — ${dev.sample_rate} Hz`;
-        sourceSelect.appendChild(opt);
-      }
     }
   } catch (err) {
     errorMsg.textContent = String(err);
@@ -209,12 +183,12 @@ function applyTelemetry(t: EngineTelemetry, activeMode: string, apo: ApoStatus) 
         ? `APO Inline | ${apo.apo_sample_rate} Hz`
         : "APO Inline | no audio";
   } else {
-    driftLabel.textContent = `Buffer ${t.buffer_fill_pct.toFixed(0)}% | Drift ${t.drift_ppm.toFixed(1)} ppm`;
+    driftLabel.textContent = "Test tone";
   }
 
   statusDot.classList.toggle("active", t.is_running && !currentBypass);
   statusDot.classList.toggle("bypassed", currentBypass);
-  btnStop.classList.toggle("hidden", activeMode !== "preview" && activeMode !== "bridge");
+  btnStop.classList.toggle("hidden", activeMode !== "preview");
 
   modeBadge.textContent = activeMode.toUpperCase();
   modeBadge.classList.toggle("running", t.is_running);
@@ -227,7 +201,6 @@ async function syncSnapshot() {
   currentBypass = snap.bypass;
   btnBypass.textContent = currentBypass ? "Bypass: ON" : "Bypass: OFF";
   btnBypass.classList.toggle("active", currentBypass);
-  chkExclusive.checked = snap.exclusive_mode;
 
   document.querySelectorAll<HTMLButtonElement>(".preset-btn").forEach((b) => {
     b.classList.toggle("active", Number(b.dataset.preset) === snap.preset_id);
@@ -291,10 +264,6 @@ btnBypass.addEventListener("click", async () => {
   await syncSnapshot();
 });
 
-chkExclusive.addEventListener("change", async () => {
-  await invoke("set_exclusive_mode", { exclusive: chkExclusive.checked });
-});
-
 ceilingSelect.addEventListener("change", async () => {
   await invoke("set_ceiling", { ceilingDbtp: Number(ceilingSelect.value) });
 });
@@ -311,22 +280,6 @@ btnRepairApo.addEventListener("click", async () => {
 
 document.getElementById("btn-refresh-devices")!.addEventListener("click", () => {
   void refreshDevices();
-});
-
-btnStartBridge.addEventListener("click", async () => {
-  errorMsg.textContent = "";
-  const sourceDeviceId = sourceSelect.value;
-  const targetDeviceId = targetSelect.value;
-  if (!sourceDeviceId) {
-    errorMsg.textContent = "No virtual playback endpoint installed. System APO mode works without one.";
-    return;
-  }
-  try {
-    await invoke("start_bridge", { sourceDeviceId, targetDeviceId, latencyMs: 20 });
-    await syncSnapshot();
-  } catch (err) {
-    errorMsg.textContent = String(err);
-  }
 });
 
 btnPreview.addEventListener("click", async () => {

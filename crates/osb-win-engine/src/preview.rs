@@ -1,9 +1,9 @@
 //! Built-in live WASAPI Preview Player (plays either a clean harmonic test signal
 //! or any `.wav` file directly through `osb-dsp` to your physical speakers/headphones).
-//! Allows immediate A/B testing of 0%..500% boost and presets even without a virtual driver.
+//! Allows immediate A/B testing of 0%..500% boost and presets before anything is attached to Windows.
 
-use crate::bridge::{stereo_f32_format, BridgeError};
-use crate::device::{get_device_by_id, ComGuard};
+use crate::device::{get_device_by_id, ComGuard, DeviceError};
+use crate::format::stereo_f32_format;
 use crate::shared::SharedEngineState;
 use hound::{SampleFormat, WavReader};
 use osb_dsp::BoosterEngine;
@@ -72,7 +72,7 @@ impl PreviewPlayer {
         target_device_id: String,
         source: PreviewSource,
         state: Arc<SharedEngineState>,
-    ) -> Result<Self, BridgeError> {
+    ) -> Result<Self, DeviceError> {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_event = unsafe { CreateEventW(None, true, false, None)? };
 
@@ -131,7 +131,7 @@ fn run_preview_loop(
     stop_flag: Arc<AtomicBool>,
     stop_event: HANDLE,
     state: Arc<SharedEngineState>,
-) -> Result<(), BridgeError> {
+) -> Result<(), DeviceError> {
     let _com = ComGuard::init_mta();
     let mut task_idx = 0_u32;
     let mmcss = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_idx) }.ok();
@@ -235,7 +235,7 @@ fn run_preview_loop(
                 out.copy_from_slice(block);
                 let _ = render.ReleaseBuffer(avail as u32, 0);
             }
-            state.publish_meters(engine.meters(), 50.0, 0.0);
+            state.publish_meters(engine.meters());
         }
 
         let _ = client.Stop();

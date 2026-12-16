@@ -7,3 +7,4 @@ node_modules/
 !tests/fixtures/*.wav
 .DS_Store
 Thumbs.db
+ui/src-tauri/native/

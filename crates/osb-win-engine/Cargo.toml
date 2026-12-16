@@ -3,11 +3,11 @@ name = "osb-win-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Windows WASAPI event-driven audio bridge, ASRC clock-drift controller, device watcher, and preview player"
+description = "Windows playback devices: listing, change notifications, volume, test tone and APO self-test"
 
 [dependencies]
 osb-dsp = { path = "../osb-dsp" }
-ringbuf = "0.4"
+osb-shm = { path = "../osb-shm" }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2.0"
 hound = "3.5"

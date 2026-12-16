@@ -153,6 +153,17 @@ pub fn list_render_devices() -> Result<Vec<AudioDeviceInfo>, DeviceError> {
     }
 }
 
+/// Core Audio ID of the device Windows plays to by default.
+pub fn default_render_id() -> Result<String, DeviceError> {
+    let _com = ComGuard::init_mta();
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let device = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+        Ok(pwstr_to_string_and_free(device.GetId()?))
+    }
+}
+
 pub fn get_device_by_id(device_id: &str) -> Result<IMMDevice, DeviceError> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =

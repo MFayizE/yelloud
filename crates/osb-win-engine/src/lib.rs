@@ -1,15 +1,14 @@
-//! Windows WASAPI audio routing engine, ASRC drift controller, device watcher, and preview player.
+//! Windows playback devices: listing, change notifications, volume, test tone and APO self-test.
 
-pub mod bridge;
 pub mod device;
+mod format;
 pub mod preview;
-pub mod resampler;
+pub mod selftest;
 pub mod shared;
 pub mod volume;
 
-pub use bridge::{AudioBridge, BridgeConfig, BridgeError};
 pub use device::{
-    get_default_render_device_info, list_render_devices, AudioDeviceInfo, DeviceError, DeviceEvent,
+    default_render_id, get_default_render_device_info, list_render_devices, AudioDeviceInfo, DeviceError, DeviceEvent,
     DeviceWatcher,
 };
 pub use preview::{PreviewPlayer, PreviewSource};
