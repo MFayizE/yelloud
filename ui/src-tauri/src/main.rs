@@ -100,12 +100,16 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while starting Yelloud");
 
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app, event| match event {
+        // The last window is gone. The app lives next to the clock and goes on, or the boost would
+        // end with the window. Only "Quit" in the tray menu ends it, which comes with a code.
+        RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        RunEvent::Exit => {
             // The effect stops first. The other way round, programs that were turned down would be
             // too loud for a moment.
             view::booster(app).quit();
             mixer::stop(app);
         }
+        _ => {}
     });
 }

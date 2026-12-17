@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- Closing the window no longer ends Yelloud. It goes on next to the clock, and so does the boost. Only "Quit" in the menu of the icon ends it.
+- It also no longer ends by itself after a few minutes without a window.
+
 ## 1.0.1
 
 - Setup says what it is about to change in Windows, and asks first.
