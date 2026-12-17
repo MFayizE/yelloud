@@ -1,4 +1,4 @@
-import type { Backend, Headphone, Mode, View } from "./backend.ts";
+import type { Backend, Headphone, Mode, Theme, View } from "./backend.ts";
 import { bandsThrough } from "./curve.ts";
 
 export function pretendBackend(): Backend {
@@ -8,6 +8,9 @@ export function pretendBackend(): Backend {
     { id: 2, name: "JBL Live 770NC (ANC on)", by: "Filk", form: "over-ear" },
     { id: 3, name: "JBL Live 770NC (passive)", by: "Filk", form: "over-ear" },
     { id: 4, name: "JBL Live 700BT", by: "Rtings", form: "over-ear" },
+    { id: 5, name: "Sony WH-1000XM5", by: "Oratory1990", form: "over-ear" },
+    { id: 6, name: "Apple AirPods Pro 2", by: "Crinacle", form: "in-ear" },
+    { id: 7, name: "Sennheiser HD 600", by: "Oratory1990", form: "over-ear" },
   ];
   const level = Number(q.get("level") ?? 150);
   const view: View = {
@@ -47,6 +50,7 @@ export function pretendBackend(): Backend {
       protect: q.has("protect"),
       eased_db: Number(q.get("eased") ?? 0),
     },
+    theme: (q.get("theme") ?? "system") as Theme,
     version: "0.6.0",
   };
   let react = (_: View) => {};
@@ -54,14 +58,23 @@ export function pretendBackend(): Backend {
     Object.assign(view, with_);
     react({ ...view });
   };
+  const pausing: Partial<View> = {
+    paused: true,
+    status: { ok: false, text: "Paused, sound plays as recorded", fix: "Resume" },
+  };
+  const awake = (): Partial<View> =>
+    view.paused ? { paused: false, status: { ok: true, text: "Active", fix: null } } : {};
+  if (view.paused) Object.assign(view, pausing);
   const answers: Record<string, (a: any) => unknown> = {
     get_view: () => ({ ...view }),
-    set_level: (a) => change({ level: a.level, muted: false }),
-    set_muted: (a) => change({ muted: a.muted }),
+    set_level: (a) => change({ ...awake(), level: a.level, muted: false }),
+    set_muted: (a) => change({ ...awake(), muted: a.muted }),
+    set_paused: (a) => change(a.paused ? pausing : awake()),
     set_mode: (a) => change({ mode: a.mode }),
     set_night: (a) => change({ night: a.night }),
     set_app_level: (a) =>
       change({
+        ...awake(),
         apps: view.apps.map((p) =>
           p.id === a.id ? { ...p, own: a.level !== null, level: a.level ?? view.level } : p,
         ),
@@ -81,6 +94,7 @@ export function pretendBackend(): Backend {
     set_protect: (a) => change({ hearing: { ...view.hearing, protect: a.on } }),
     set_autostart: (a) => change({ autostart: a.on }),
     set_shortcuts: (a) => change({ shortcuts: a.on }),
+    set_theme: (a) => change({ theme: a.theme }),
     solve: () => change({ paused: false, status: { ok: true, text: "Active", fix: null } }),
     hint_seen: () => change({ show_hint: false }),
   };

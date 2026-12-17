@@ -1,78 +1,345 @@
-@font-face {
-  font-family: Archivo;
-  font-display: block;
-  font-weight: 100 900;
-  font-stretch: 62% 125%;
-  src: url("@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2");
-}
+@import "@fontsource-variable/manrope";
+@import "@fontsource-variable/jetbrains-mono";
 
-@font-face {
-  font-family: Archivo;
-  font-display: swap;
-  font-weight: 100 900;
-  font-stretch: 62% 125%;
-  src: url("@fontsource-variable/archivo/files/archivo-latin-ext-wdth-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F,
-    U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 
 :root {
-  --ground: #dadfde;
-  /* Level up to 100%. */
-  --normal: #aeb7b6;
-  /* Level above 100%, and nothing else. */
-  --loud: #ffc60a;
-  --on-loud: #15181a;
-  --ink: #15181a;
+  --brand-yellow: #ffd400;
+  --brand-orange: #ff8a00;
+  --brand-bg: #0b1220;
+  --brand-surface: #162033;
+  --brand-subtle: #5b6b7f;
+  --brand-text: #f3f6fa;
+  --font-sans: "Manrope Variable", "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Light. `theme.svelte.ts` sets the class for dark. */
+  --cb-bg: #f3f6fa;
+  --cb-card: #ffffff;
+  --cb-card-2: #f8fafc;
+  --cb-recessed: #e7ecf3;
+  --cb-border: rgba(11, 18, 32, 0.075);
+  --cb-border-strong: rgba(11, 18, 32, 0.14);
+  --cb-shadow: 0 24px 60px rgba(11, 18, 32, 0.14), 0 2px 10px rgba(11, 18, 32, 0.05);
+  --cb-card-shadow: 0 2px 8px rgba(11, 18, 32, 0.035);
+  --cb-flyout-bg: rgba(255, 255, 255, 0.96);
+  --cb-text: #0b1220;
+  --cb-muted: #5b6b7f;
+  --cb-subtle: #68778c;
+  --cb-track: #e7ecf3;
+  --cb-base-fill: #b8c4d4;
+  --cb-boost-1: #ff8a00;
+  --cb-boost-2: #ffd400;
+  --cb-boost-text: #d96e00;
+  /* For small text, which needs more contrast than the big numbers. */
+  --cb-boost-small: #a85200;
+  --cb-unity-line: rgba(11, 18, 32, 0.35);
+  --cb-pill-bg: #ffd400;
+  --cb-pill-text: #0b1220;
+  --cb-chip-bg: #eef2f7;
+  --cb-chip-hover: #e2e8f0;
+  --cb-active-tile: #0b1220;
+  --cb-active-tile-text: #f3f6fa;
+  --cb-active-tile-sub: #94a3b8;
+  --cb-active-accent: #ffd400;
+  --cb-kbd-bg: #eef2f7;
+  --cb-kbd-border: #cbd5e1;
+  --cb-switch-off: #cbd5e1;
+  --cb-switch-on: linear-gradient(90deg, #ff8a00, #ffd400);
+  --cb-switch-thumb-on: #ffffff;
+  --cb-danger-bg: #fee2e2;
+  --cb-danger-text: #b91c1c;
+  --cb-modal-backdrop: rgba(11, 18, 32, 0.28);
+  --cb-master-tint: rgba(255, 212, 0, 0.1);
+  --cb-link-bg: rgba(255, 138, 0, 0.12);
+  --cb-link-text: #a85200;
+  --cb-bypass-bg: rgba(56, 189, 248, 0.18);
+  --cb-bypass-text: #075985;
+  --cb-focus: #c25e00;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #15181a;
-    --normal: #3d4645;
-    --ink: #e8edec;
-  }
-}
-
-* {
-  box-sizing: border-box;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ink) transparent;
+.cb-theme-dark {
+  --cb-bg: #0b1220;
+  --cb-card: #162033;
+  --cb-card-2: #1d2940;
+  --cb-recessed: #080e1a;
+  --cb-border: rgba(243, 246, 250, 0.08);
+  --cb-border-strong: rgba(243, 246, 250, 0.16);
+  --cb-shadow: 0 28px 70px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(243, 246, 250, 0.07);
+  --cb-card-shadow: 0 4px 14px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(243, 246, 250, 0.04);
+  --cb-flyout-bg: rgba(15, 24, 41, 0.96);
+  --cb-text: #f3f6fa;
+  --cb-muted: #93a3b8;
+  --cb-subtle: #7c8da4;
+  --cb-track: #080e1a;
+  --cb-base-fill: #5b6b7f;
+  --cb-boost-1: #ff8a00;
+  --cb-boost-2: #ffd400;
+  --cb-boost-text: #ffd400;
+  --cb-boost-small: #ffd400;
+  --cb-unity-line: rgba(243, 246, 250, 0.5);
+  --cb-pill-bg: rgba(255, 212, 0, 0.14);
+  --cb-pill-text: #ffd400;
+  --cb-chip-bg: #1f2c45;
+  --cb-chip-hover: #283857;
+  --cb-active-tile: #ffd400;
+  --cb-active-tile-text: #0b1220;
+  --cb-active-tile-sub: #3e4c5e;
+  --cb-active-accent: #0b1220;
+  --cb-kbd-bg: #1f2c45;
+  --cb-kbd-border: rgba(243, 246, 250, 0.16);
+  --cb-switch-off: #2c3b57;
+  --cb-switch-on: linear-gradient(90deg, #ff8a00, #ffd400);
+  --cb-switch-thumb-on: #0b1220;
+  --cb-danger-bg: rgba(239, 68, 68, 0.16);
+  --cb-danger-text: #fca5a5;
+  --cb-modal-backdrop: rgba(7, 12, 22, 0.65);
+  --cb-master-tint: rgba(255, 212, 0, 0.08);
+  --cb-link-bg: rgba(255, 212, 0, 0.14);
+  --cb-link-text: #ffd400;
+  --cb-bypass-bg: rgba(56, 189, 248, 0.18);
+  --cb-bypass-text: #38bdf8;
+  --cb-focus: #ffd400;
 }
 
 html,
 body {
+  width: 100%;
   height: 100%;
-  margin: 0;
   overflow: hidden;
-}
-
-body {
-  display: flex;
-  flex-direction: column;
-  background: var(--ground);
-  color: var(--ink);
-  font:
-    400 14px/1.35 Archivo,
-    "Segoe UI",
-    sans-serif;
+  background: var(--cb-bg);
+  color: var(--cb-text);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
 }
 
 button {
-  margin: 0;
-  padding: 0;
-  border: 0;
+  font: inherit;
+  cursor: pointer;
+  border: none;
   background: none;
   color: inherit;
-  font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 :focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: -2px;
+  outline: 2px solid var(--cb-focus);
+  outline-offset: 2px;
+}
+
+/* Always keeps its place, so nothing moves between pages that scroll and pages that do not. */
+::-webkit-scrollbar {
+  width: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--cb-border-strong);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--cb-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.cb-card {
+  background: var(--cb-card);
+  border: 1px solid var(--cb-border);
+  border-radius: 15px;
+  padding: 12px 14px;
+  box-shadow: var(--cb-card-shadow);
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cb-arc-pattern {
+  position: absolute;
+  right: -14px;
+  top: -14px;
+  pointer-events: none;
+  opacity: 0.14;
+}
+
+.cb-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: var(--cb-pill-bg);
+  color: var(--cb-pill-text);
+}
+.cb-status-pill.is-idle {
+  background: var(--cb-chip-bg);
+  color: var(--cb-muted);
+  font-weight: 600;
+}
+.cb-status-pill.is-paused {
+  background: var(--cb-bypass-bg);
+  color: var(--cb-bypass-text);
+}
+.cb-status-pill.is-muted {
+  background: var(--cb-danger-bg);
+  color: var(--cb-danger-text);
+}
+
+.cb-chip-btn {
+  height: 31px;
+  border-radius: 9px;
+  background: var(--cb-chip-bg);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cb-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 10px;
+  transition: all 0.14s ease;
+}
+.cb-chip-btn:hover:not(:disabled, .is-current, .is-boost, .is-bypass) {
+  background: var(--cb-chip-hover);
+}
+.cb-chip-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+.cb-chip-btn.is-current {
+  background: var(--cb-active-tile);
+  color: var(--cb-active-tile-text);
+}
+.cb-chip-btn.is-boost {
+  background: linear-gradient(135deg, var(--brand-yellow), var(--brand-orange));
+  color: #0b1220;
+}
+.cb-chip-btn.is-bypass {
+  background: var(--cb-bypass-bg);
+  color: var(--cb-bypass-text);
+}
+
+.cb-action-link {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cb-link-text);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--cb-link-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: opacity 0.14s ease;
+}
+.cb-action-link:hover {
+  opacity: 0.85;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--cb-kbd-bg);
+  border: 1px solid var(--cb-kbd-border);
+  border-bottom-width: 2px;
+  color: var(--cb-text);
+}
+
+.cb-sheet-backdrop {
+  position: absolute;
+  inset: 42px 0 0 0;
+  z-index: 25;
+  background: var(--cb-modal-backdrop);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  animation: fadeUp 0.16s ease;
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cb-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 92%;
+  background: var(--cb-card);
+  border: 1px solid var(--cb-border-strong);
+  border-radius: 18px;
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.3);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.cb-sheet:focus {
+  outline: none;
+}
+
+.cb-search-input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--cb-track);
+  border: 1px solid var(--cb-border);
+  padding: 0 11px;
+  color: var(--cb-text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  flex-shrink: 0;
+}
+.cb-search-input::placeholder {
+  color: var(--cb-muted);
+}
+.cb-search-input:focus {
+  border-color: var(--cb-focus);
+}
+
+/* A large window has room for the sheet in its middle. */
+@media (min-width: 640px) and (min-height: 760px) {
+  .cb-sheet-backdrop {
+    align-items: center;
+  }
 }

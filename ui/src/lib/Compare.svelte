@@ -13,6 +13,9 @@
 </script>
 
 <button
+  type="button"
+  class="cb-chip-btn compare-btn"
+  class:is-bypass={held}
   aria-pressed={held}
   onpointerdown={(e) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -22,23 +25,15 @@
   onpointercancel={() => hold(false)}
   onblur={() => hold(false)}
   onkeydown={(e) => (e.key === " " || e.key === "Enter") && hold(true)}
-  onkeyup={() => hold(false)}>{held ? "Without it" : "Hold to hear it without"}</button
+  onkeyup={() => hold(false)}
 >
+  {held ? "Playing without curve & tuning" : "Hold to hear it without"}
+</button>
 
 <style>
-  button {
-    display: block;
+  .compare-btn {
     width: 100%;
-    padding: 11px 14px;
-    border-top: 1px solid var(--ink);
-    font-weight: 550;
+    height: 32px;
     touch-action: none;
-  }
-  button:hover {
-    background: var(--normal);
-  }
-  [aria-pressed="true"] {
-    background: var(--ink);
-    color: var(--ground);
   }
 </style>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { levelAt, position, step, voice } from "./scale.ts";
+import { formatDb, levelAt, position, step } from "./scale.ts";
 
 test("every level survives the way to a position and back", () => {
   for (let level = 0; level <= 500; level++) {
@@ -23,7 +23,11 @@ test("steps stop at 100 in both directions", () => {
   assert.equal(step(2, -5), 0);
 });
 
-test("the number is narrow and light when quiet, wide and heavy when loud", () => {
-  assert.equal(voice(0), '"wdth" 62, "wght" 250');
-  assert.equal(voice(500), '"wdth" 125, "wght" 900');
+test("the reading in decibels is what the engine does", () => {
+  assert.equal(formatDb(500), "+14.0 dB");
+  assert.equal(formatDb(200), "+6.0 dB");
+  assert.equal(formatDb(100), "0.0 dB (Unity)");
+  // `strength` in scale.rs: a level of 50 is a quarter of the strength.
+  assert.equal(formatDb(50), "-12.0 dB");
+  assert.equal(formatDb(0), "-∞ dB");
 });

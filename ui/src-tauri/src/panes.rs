@@ -2,6 +2,7 @@
 //! takes far more memory than the rest of the app, so neither exists without need. The small one
 //! is prepared as soon as the pointer gets near the icon, and kept for a while after its last use.
 
+use crate::settings::Appearance;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::window::Color;
@@ -10,15 +11,12 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
 
 pub const MAIN: &str = "main";
 pub const POPUP: &str = "popup";
 
-const POPUP_WIDTH: f64 = 300.0;
+const POPUP_WIDTH: f64 = 306.0;
 /// Between the popup and the taskbar or the edge of the screen.
 const GAP: i32 = 10;
 /// How long the popup stays when it only shows what a shortcut or the wheel did.
@@ -59,24 +57,28 @@ fn popup<T>(app: &AppHandle, with: impl FnOnce(&mut PopupState) -> T) -> T {
     with(&mut app.state::<Popup>().0.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn colors(theme: Theme) -> (Color, Color) {
-    let (light, dark) = (Color(0xDA, 0xDF, 0xDE, 255), Color(0x15, 0x18, 0x1A, 255));
-    match theme {
-        Theme::Dark => (dark, Color(0xE8, 0xED, 0xEC, 255)),
-        _ => (light, dark),
-    }
+/// Light, dark, or whatever Windows uses. Applies to open windows and to those that come later.
+pub fn use_theme(app: &AppHandle, theme: Appearance) {
+    app.set_theme(match theme {
+        Appearance::System => None,
+        Appearance::Light => Some(Theme::Light),
+        Appearance::Dark => Some(Theme::Dark),
+    });
 }
 
-/// Gives the title bar the color of the window, where Windows can do that (from Windows 11 on).
-fn paint_title_bar(window: &WebviewWindow) {
-    let (Ok(handle), Ok(theme)) = (window.hwnd(), window.theme()) else {
-        return;
+/// What shows for a moment where the content has not been drawn yet, such as the new part of a
+/// window that is made larger. The same colors as in `app.css`.
+fn paint_ground(window: &WebviewWindow, theme: Theme) {
+    let ground = match theme {
+        Theme::Dark => Color(0x0B, 0x12, 0x20, 255),
+        _ => Color(0xF3, 0xF6, 0xFA, 255),
     };
-    let (ground, ink) = colors(theme);
-    for (what, Color(r, g, b, _)) in [(DWMWA_CAPTION_COLOR, ground), (DWMWA_TEXT_COLOR, ink)] {
-        let color = u32::from_le_bytes([r, g, b, 0]);
-        let at = &color as *const u32 as *const _;
-        unsafe { DwmSetWindowAttribute(handle.0 as HWND, what as u32, at, 4) };
+    let _ = window.set_background_color(Some(ground));
+}
+
+fn paint_ground_now(window: &WebviewWindow) {
+    if let Ok(theme) = window.theme() {
+        paint_ground(window, theme);
     }
 }
 
@@ -96,18 +98,19 @@ fn create_or_focus_main(app: &AppHandle) {
     }
     // Invisible until its content is drawn. See `show_when_drawn`.
     let built = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
-        .title("Open Sound Booster")
-        .inner_size(300.0, 520.0)
-        .min_inner_size(300.0, 420.0)
+        .title("Yelloud")
+        .inner_size(368.0, 608.0)
+        .min_inner_size(320.0, 480.0)
+        .decorations(false)
         .center()
         .visible(false)
         .build();
     let Ok(window) = built else { return };
-    paint_title_bar(&window);
+    paint_ground_now(&window);
     let painted = window.clone();
     window.on_window_event(move |event| {
-        if let WindowEvent::ThemeChanged(_) = event {
-            paint_title_bar(&painted);
+        if let WindowEvent::ThemeChanged(theme) = event {
+            paint_ground(&painted, *theme);
         }
     });
 }
@@ -143,7 +146,7 @@ pub fn prepare_popup(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let built = WebviewWindowBuilder::new(&app, POPUP, WebviewUrl::App("popup.html".into()))
-            .title("Volume")
+            .title("Yelloud Volume")
             .inner_size(POPUP_WIDTH, 240.0)
             .decorations(false)
             .resizable(false)
@@ -154,8 +157,10 @@ pub fn prepare_popup(app: &AppHandle) {
             .build();
         match built {
             Ok(window) => {
-                let app = app.clone();
+                paint_ground_now(&window);
+                let (app, painted) = (app.clone(), window.clone());
                 window.on_window_event(move |event| match event {
+                    WindowEvent::ThemeChanged(theme) => paint_ground(&painted, *theme),
                     WindowEvent::Focused(false) => {
                         hide_popup(&app);
                         popup(&app, |p| p.left_at = Some(Instant::now()));
@@ -348,7 +353,7 @@ fn beside(
 mod tests {
     use super::*;
 
-    const SIZE: PhysicalSize<u32> = PhysicalSize { width: 300, height: 240 };
+    const SIZE: PhysicalSize<u32> = PhysicalSize { width: 306, height: 240 };
 
     /// A 1920 x 1080 screen with a 48 pixel taskbar.
     fn place(area: (i32, i32, u32, u32), icon: Option<(i32, i32)>) -> (i32, i32) {
@@ -359,18 +364,18 @@ mod tests {
     #[test]
     fn it_sits_next_to_the_taskbar_on_every_side() {
         let bottom = place((0, 0, 1920, 1032), Some((1700, 1056)));
-        assert_eq!(bottom, (1550, 782));
+        assert_eq!(bottom, (1547, 782));
         let top = place((0, 48, 1920, 1032), Some((1700, 24)));
-        assert_eq!(top, (1550, 58));
+        assert_eq!(top, (1547, 58));
         let left = place((48, 0, 1872, 1080), Some((24, 900)));
         assert_eq!(left, (58, 780));
         let right = place((0, 0, 1872, 1080), Some((1896, 900)));
-        assert_eq!(right, (1562, 780));
+        assert_eq!(right, (1556, 780));
     }
 
     #[test]
     fn it_never_leaves_the_screen() {
-        assert_eq!(place((0, 0, 1920, 1032), Some((1915, 1056))).0, 1920 - 300 - 10);
+        assert_eq!(place((0, 0, 1920, 1032), Some((1915, 1056))).0, 1920 - 306 - 10);
         assert_eq!(place((-1920, 0, 1920, 1032), Some((-1910, 1056))).0, -1910);
     }
 
@@ -382,6 +387,6 @@ mod tests {
 
     #[test]
     fn without_an_icon_it_goes_to_the_corner() {
-        assert_eq!(place((0, 0, 1920, 1032), None), (1610, 782));
+        assert_eq!(place((0, 0, 1920, 1032), None), (1604, 782));
     }
 }

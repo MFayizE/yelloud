@@ -269,7 +269,7 @@ fn serve() -> Result<(), Box<dyn std::error::Error>> {
 pub fn install() -> Result<(), Box<dyn std::error::Error>> {
     let info = ServiceInfo {
         name: SERVICE_NAME.into(),
-        display_name: "Open Sound Booster Helper".into(),
+        display_name: "Yelloud Helper".into(),
         service_type: ServiceType::OWN_PROCESS,
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
@@ -292,7 +292,7 @@ pub fn install() -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => manager.create_service(&info, access)?,
     };
     service.set_description(
-        "Keeps Open Sound Booster working after driver and Windows updates, and sets up new \
+        "Keeps Yelloud working after driver and Windows updates, and sets up new \
          playback devices.",
     )?;
     let restart_after = |seconds| ServiceAction {

@@ -42,6 +42,7 @@ fn main() {
             view::drawn,
             view::set_level,
             view::set_muted,
+            view::set_paused,
             view::set_mode,
             view::set_night,
             view::set_app_level,
@@ -54,6 +55,7 @@ fn main() {
             view::set_protect,
             view::set_autostart,
             view::set_shortcuts,
+            view::set_theme,
             view::hint_seen,
             view::open_window,
             view::fit_popup,
@@ -64,13 +66,14 @@ fn main() {
             std::fs::create_dir_all(&folder)?;
             let mut booster = Booster::open(folder.clone());
             booster.tick(Observation::make());
-            let use_shortcuts = booster.preferences().shortcuts;
+            let preferences = booster.preferences().clone();
             app.manage(view::State::new(booster));
 
             let app = app.handle();
             app.manage(panes::Popup::default());
+            panes::use_theme(app, preferences.theme);
             tray::build(app)?;
-            shortcuts::set(app, use_shortcuts);
+            shortcuts::set(app, preferences.shortcuts);
             mixer::start(app, folder.join("mixer.json"));
             view::show(app);
             if !std::env::args().any(|a| a == autostart::IN_BACKGROUND) {
@@ -81,7 +84,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while starting Open Sound Booster");
+        .expect("error while starting Yelloud");
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {

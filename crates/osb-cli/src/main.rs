@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 #[derive(Parser)]
-#[command(name = "osb-cli", about = "Open Sound Booster offline DSP processor & benchmark")]
+#[command(name = "osb-cli", about = "Yelloud offline DSP processor & benchmark")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

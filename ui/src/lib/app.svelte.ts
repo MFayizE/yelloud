@@ -1,5 +1,4 @@
-import { backend, type Equalizer, type Mode, type View } from "./backend.ts";
-import { voice } from "./scale.ts";
+import { backend, type Equalizer, type Mode, type Theme, type View } from "./backend.ts";
 
 /** What the windows show. Filled by `connect` before anything is drawn. */
 export const app = $state({} as View);
@@ -43,6 +42,7 @@ const sendLevel = latest((level: number) => backend.call("set_level", { level })
 const sendAppLevel = latest((a: { id: string; level: number | null }) => backend.call("set_app_level", a));
 const sendEqualizer = latest((equalizer: Equalizer) => backend.call("set_equalizer", { equalizer }));
 
+/** Also ends a pause, see `resume` in view.rs. */
 export function setLevel(level: number) {
   app.level = level;
   app.muted = false;
@@ -56,6 +56,13 @@ export function setAppLevel(id: string, level: number | null) {
   sendAppLevel({ id, level });
 }
 
+/** All programs follow everything else again. `sendAppLevel` would only reach the last of them. */
+export function syncApps() {
+  for (const { id, own } of app.apps) {
+    if (own) void backend.call("set_app_level", { id, level: null });
+  }
+}
+
 export function setEqualizer(equalizer: Equalizer) {
   app.equalizer = equalizer;
   sendEqualizer(equalizer);
@@ -63,8 +70,9 @@ export function setEqualizer(equalizer: Equalizer) {
 
 /** Back to how it was recorded. */
 export const reset = () => setLevel(100);
-export const isReset = () => app.level === 100 && !app.muted;
+export const isReset = () => app.level === 100 && !app.muted && !app.paused;
 export const setMuted = (muted: boolean) => backend.call("set_muted", { muted });
+export const setPaused = (paused: boolean) => backend.call("set_paused", { paused });
 export const setMode = (mode: Mode) => backend.call("set_mode", { mode });
 export const setNight = (night: boolean) => backend.call("set_night", { night });
 export const findHeadphones = (query: string) => backend.call("find_headphones", { query });
@@ -75,6 +83,7 @@ export const compare = (flat: boolean) => backend.call("compare", { flat });
 export const setProtect = (on: boolean) => backend.call("set_protect", { on });
 export const setAutostart = (on: boolean) => backend.call("set_autostart", { on });
 export const setShortcuts = (on: boolean) => backend.call("set_shortcuts", { on });
+export const setTheme = (theme: Theme) => backend.call("set_theme", { theme });
 export const solve = () => backend.call("solve");
 export const hintSeen = () => backend.call("hint_seen");
 export const openWindow = () => backend.call("open_window");
@@ -88,10 +97,16 @@ export const MODES: Record<Mode, { name: string; about: string }> = {
   pure: { name: "Untouched", about: "Only louder, nothing shaped" },
 };
 
-export const reading = (level = app.level, muted = app.muted) =>
-  muted || level === 0 ? "Muted" : String(level);
-/** How the reading is drawn. Muted is as quiet as it gets. */
-export const readingStyle = () => voice(app.muted ? 0 : app.level);
+/** How loud something with this level is right now. In a pause everything plays as recorded, and
+ * not even the mute counts. */
+export const heard = (level = app.level) => (app.paused ? 100 : app.muted ? 0 : level);
+
+/** What happens to the sound, in a few words. */
+export function treatment() {
+  if (app.paused) return "Paused · Comparing 100%";
+  if (app.muted) return "Audio muted";
+  return app.level > 100 ? MODES[app.mode].name : "As recorded";
+}
 
 /** "BenQ GW2490T (NVIDIA High Definition Audio)" to what people call it. */
 export function deviceName() {

@@ -423,8 +423,8 @@ impl IAudioProcessingObject_Impl for OpenSoundBoosterApo {
                     | APO_FLAG_FRAMESPERSECOND_MUST_MATCH.0
                     | APO_FLAG_BITSPERSAMPLE_MUST_MATCH.0,
             );
-            copy_utf16_fixed("Open Sound Booster System APO", &mut props.szFriendlyName);
-            copy_utf16_fixed("Open Sound Booster Contributors", &mut props.szCopyrightInfo);
+            copy_utf16_fixed("Yelloud System APO", &mut props.szFriendlyName);
+            copy_utf16_fixed("Yelloud Contributors", &mut props.szCopyrightInfo);
             props.u32MajorVersion = 1;
             props.u32MinorVersion = 0;
             props.u32MinInputConnections = 1;

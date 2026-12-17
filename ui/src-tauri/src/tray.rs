@@ -1,7 +1,7 @@
 //! The icon next to the clock: shows the level, and changes it without opening anything.
 
 use crate::icon::{self, Look};
-use crate::view::{change, nudge, pause, toggle_mute, View};
+use crate::view::{change, nudge, pause, reset, toggle_mute, View};
 use crate::{panes, wheel};
 use std::sync::Mutex;
 use tauri::image::Image;
@@ -69,7 +69,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => panes::open_main(app),
-            "reset" => change(app, |s| (s.volume, s.muted) = (100.0, false)),
+            "reset" => reset(app),
             "mute" => toggle_mute(app),
             "night" => change(app, |s| s.night = !s.night),
             "pause" => pause(app, None),
@@ -116,7 +116,8 @@ pub fn show(app: &AppHandle, view: &View) {
     };
     let look = Look {
         level: view.level,
-        muted: view.muted,
+        // In a pause everything is heard, muted or not.
+        muted: view.muted && !view.paused,
         paused: view.paused,
         light_taskbar: icon::taskbar_is_light(),
         size: icon::size(),
@@ -139,7 +140,8 @@ pub fn show(app: &AppHandle, view: &View) {
         _ => format!("{}%", view.level),
     };
     // Windows cuts tooltips off after 127 characters.
-    let tooltip: String = format!("{reading}  {}", view.device).chars().take(120).collect();
+    let tooltip = format!("Yelloud · {reading} · {}", view.device);
+    let tooltip: String = tooltip.chars().take(120).collect();
     let _ = tray.set_tooltip(Some(tooltip));
 
     let _ = state.mute.set_checked(view.muted);

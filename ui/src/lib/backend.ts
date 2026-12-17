@@ -12,6 +12,8 @@ export interface Status {
   fix: string | null;
 }
 
+export type Theme = "system" | "light" | "dark";
+
 export type Mode = "clean" | "laptop" | "movie" | "voice" | "pure";
 
 export interface App {
@@ -62,6 +64,7 @@ export interface View {
     protect: boolean;
     eased_db: number;
   };
+  theme: Theme;
   version: string;
 }
 
@@ -70,6 +73,7 @@ interface Commands {
   drawn: [void, void];
   set_level: [{ level: number }, void];
   set_muted: [{ muted: boolean }, void];
+  set_paused: [{ paused: boolean }, void];
   set_mode: [{ mode: Mode }, void];
   set_night: [{ night: boolean }, void];
   set_app_level: [{ id: string; level: number | null }, void];
@@ -82,6 +86,7 @@ interface Commands {
   set_protect: [{ on: boolean }, void];
   set_autostart: [{ on: boolean }, void];
   set_shortcuts: [{ on: boolean }, void];
+  set_theme: [{ theme: Theme }, void];
   solve: [void, void];
   hint_seen: [void, void];
   open_window: [void, void];

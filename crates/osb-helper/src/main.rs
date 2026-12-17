@@ -35,7 +35,7 @@ const DLL_NAME: &str = "osb_win_apo.dll";
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Parser)]
-#[command(name = "osb-helper", about = "Sets up Open Sound Booster in Windows audio")]
+#[command(name = "osb-helper", about = "Sets up Yelloud in Windows audio")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

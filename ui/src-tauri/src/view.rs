@@ -4,7 +4,7 @@ use crate::booster::{Booster, HearingView};
 use crate::headphones::{self, Headphone};
 use crate::mixer::{self, App};
 use crate::scale::step;
-use crate::settings::{Band, DeviceSettings, Equalizer, Sound};
+use crate::settings::{Appearance, Band, DeviceSettings, Equalizer, Sound};
 use crate::status::StatusLine;
 use crate::{autostart, panes, shortcuts, tray};
 use osb_endpoints::helper::{self, Command};
@@ -34,6 +34,7 @@ pub struct View {
     pub equalizer: Equalizer,
     pub curves: Vec<Curve>,
     pub hearing: HearingView,
+    pub theme: Appearance,
     pub version: &'static str,
 }
 
@@ -95,6 +96,7 @@ fn look(app: &AppHandle) -> View {
             .map(|(name, bands)| Curve { name: name.clone(), bands: bands.clone() })
             .collect(),
         hearing: booster.hearing(),
+        theme: preferences.theme,
         version: env!("CARGO_PKG_VERSION"),
     }
 }
@@ -117,8 +119,23 @@ pub fn change(app: &AppHandle, how: impl FnOnce(&mut DeviceSettings)) {
     show(app);
 }
 
+/// Whoever changes a level or mutes wants to hear it, so that ends a pause.
+fn resume(app: &AppHandle) {
+    let mut booster = booster(app);
+    if booster.is_paused() {
+        booster.pause(false);
+    }
+}
+
+/// Back to how it was recorded.
+pub fn reset(app: &AppHandle) {
+    resume(app);
+    change(app, |s| (s.volume, s.muted) = (100.0, false));
+}
+
 /// For wheel and shortcuts, where the hand is not in a window that shows the result.
 pub fn nudge(app: &AppHandle, by: f32) {
+    resume(app);
     change(app, |s| {
         s.volume = step(s.volume.round(), by);
         s.muted = false;
@@ -127,6 +144,7 @@ pub fn nudge(app: &AppHandle, by: f32) {
 }
 
 pub fn toggle_mute(app: &AppHandle) {
+    resume(app);
     change(app, |s| s.muted = !s.muted);
     panes::glance(app);
 }
@@ -154,6 +172,7 @@ pub fn drawn(window: WebviewWindow) {
 
 #[tauri::command(async)]
 pub fn set_level(app: AppHandle, level: f32) {
+    resume(&app);
     change(&app, |s| {
         s.volume = level;
         s.muted = false;
@@ -162,7 +181,13 @@ pub fn set_level(app: AppHandle, level: f32) {
 
 #[tauri::command(async)]
 pub fn set_muted(app: AppHandle, muted: bool) {
+    resume(&app);
     change(&app, |s| s.muted = muted);
+}
+
+#[tauri::command(async)]
+pub fn set_paused(app: AppHandle, paused: bool) {
+    pause(&app, Some(paused));
 }
 
 #[tauri::command(async)]
@@ -177,6 +202,7 @@ pub fn set_night(app: AppHandle, night: bool) {
 
 #[tauri::command(async)]
 pub fn set_app_level(app: AppHandle, id: String, level: Option<f32>) {
+    resume(&app);
     booster(&app).set_program(&id, level);
     mixer::look(&app);
 }
@@ -238,6 +264,13 @@ pub fn set_autostart(app: AppHandle, on: bool) {
 pub fn set_shortcuts(app: AppHandle, on: bool) {
     booster(&app).change_preferences(|p| p.shortcuts = on);
     shortcuts::set(&app, on);
+    show(&app);
+}
+
+#[tauri::command(async)]
+pub fn set_theme(app: AppHandle, theme: Appearance) {
+    booster(&app).change_preferences(|p| p.theme = theme);
+    panes::use_theme(&app, theme);
     show(&app);
 }
 

@@ -148,6 +148,16 @@ impl DeviceSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    /// Whatever Windows uses for apps.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 /// Choices that have nothing to do with a device.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -157,11 +167,17 @@ pub struct Preferences {
     pub hint_seen: bool,
     /// Turn down headphones after a week's worth of loud sound.
     pub protect_hearing: bool,
+    pub theme: Appearance,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { shortcuts: true, hint_seen: false, protect_hearing: false }
+        Self {
+            shortcuts: true,
+            hint_seen: false,
+            protect_hearing: false,
+            theme: Appearance::default(),
+        }
     }
 }
 

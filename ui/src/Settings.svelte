@@ -1,111 +1,294 @@
 <script lang="ts">
-  import { app, setAutostart, setProtect, setShortcuts } from "./lib/app.svelte.ts";
+  import { app, setAutostart, setProtect, setShortcuts, setTheme } from "./lib/app.svelte.ts";
+  import type { Theme } from "./lib/backend.ts";
+  import BrandMark from "./lib/BrandMark.svelte";
+  import { arrows } from "./lib/radio.ts";
   import Switch from "./lib/Switch.svelte";
 
-  const percent = $derived(Math.round(app.hearing.week * 100));
-  const hours = $derived(app.hearing.hours);
+  const percent = $derived(Math.round((app.hearing?.week ?? 0) * 100));
+  const hours = $derived(app.hearing?.hours ?? 0);
+  const doseBg = $derived(
+    percent >= 90 ? "#EF4444" : "linear-gradient(90deg, #FFD400, #FF8A00)",
+  );
+
+  const THEMES: { id: Theme; label: string; about: string }[] = [
+    { id: "system", label: "System", about: "Light or dark, like Windows" },
+    { id: "light", label: "Light", about: "Always light" },
+    { id: "dark", label: "Dark", about: "Always dark" },
+  ];
 </script>
 
-<main>
+<div class="cb-card">
   <Switch
     name="Start with Windows"
     about="Without the app, sound plays as usual"
     on={app.autostart}
     change={setAutostart}
   />
-  <h2>Your ears this week</h2>
-  <div class="week" role="img" aria-label="{percent} percent of what is safe in a week, estimated">
-    <span style:width="{Math.min(100, percent)}%"></span>
-    <b>{percent}%</b>
+</div>
+
+<div class="cb-card ear-card">
+  <div>
+    <div class="ear-head">
+      <span class="card-title">Your ears this week</span>
+      <span
+        class="ear-pct"
+        style:color={percent > 0 ? "var(--cb-boost-small)" : "var(--cb-text)"}
+      >
+        {percent}%
+      </span>
+    </div>
+    <div class="cb-dose-bar" role="img" aria-label="{percent} percent of what is safe in a week, estimated">
+      <div class="cb-dose-fill" style:width="{Math.min(100, percent)}%" style:background={doseBg}></div>
+    </div>
+    <div class="ear-desc">
+      Of what is safe, in {hours} {hours === 1 ? "hour" : "hours"} on headphones. An estimate: a PC can't
+      measure how loud yours really are.
+    </div>
   </div>
-  <p>
-    Of what is safe, in {hours} {hours === 1 ? "hour" : "hours"} on headphones. An estimate: a PC can't
-    measure how loud yours really are.
-  </p>
-  <Switch
-    name="Protect my ears"
-    about="At 100%, slowly turn headphones down to a safe level"
-    on={app.hearing.protect}
-    change={setProtect}
-  />
-  <Switch name="Keyboard shortcuts" about="Work in every program" on={app.shortcuts} change={setShortcuts} />
-  <dl class:off={!app.shortcuts}>
-    <dt>Ctrl + Alt + ↑</dt>
-    <dd>louder</dd>
-    <dt>Ctrl + Alt + ↓</dt>
-    <dd>quieter</dd>
-    <dt>Ctrl + Alt + B</dt>
-    <dd>pause, to compare</dd>
-  </dl>
-  <h2>On the icon by the clock</h2>
-  <dl>
-    <dt>Scroll</dt>
-    <dd>louder, quieter</dd>
-    <dt>Click</dt>
-    <dd>small volume control</dd>
-    <dt>Middle click</dt>
-    <dd>mute</dd>
-  </dl>
-  <footer>Open Sound Booster {app.version}</footer>
-</main>
+
+  <div class="ear-divider">
+    <Switch
+      name="Protect my ears"
+      about="At 100%, slowly turn headphones down to a safe level"
+      on={app.hearing?.protect ?? false}
+      change={setProtect}
+    />
+  </div>
+</div>
+
+<div class="cb-card shortcuts-card">
+  <div class="shortcuts-top">
+    <Switch
+      name="Keyboard shortcuts"
+      about="Work in every program"
+      on={app.shortcuts}
+      change={setShortcuts}
+    />
+  </div>
+  <div class="shortcuts-list" class:dimmed={!app.shortcuts}>
+    <div class="shortcut-row">
+      <span class="keys"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">Alt</kbd><kbd class="kbd">↑</kbd></span>
+      <span class="key-desc">louder</span>
+    </div>
+    <div class="shortcut-row">
+      <span class="keys"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">Alt</kbd><kbd class="kbd">↓</kbd></span>
+      <span class="key-desc">quieter</span>
+    </div>
+    <div class="shortcut-row">
+      <span class="keys"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">Alt</kbd><kbd class="kbd">B</kbd></span>
+      <span class="key-desc">pause, to compare</span>
+    </div>
+  </div>
+</div>
+
+<div class="cb-card tray-card">
+  <div class="tray-title">On the icon by the clock</div>
+  <div class="tray-row"><span>Scroll</span><span class="tray-val">louder, quieter</span></div>
+  <div class="tray-row"><span>Click</span><span class="tray-val">small volume control</span></div>
+  <div class="tray-row"><span>Middle click</span><span class="tray-val">mute</span></div>
+</div>
+
+<div class="cb-card theme-card">
+  <div class="theme-meta">
+    <div class="card-title">Appearance</div>
+    <div class="theme-sub">{THEMES.find((t) => t.id === app.theme)?.about}</div>
+  </div>
+  <div class="theme-pills" role="radiogroup" aria-label="Appearance">
+    {#each THEMES as { id, label }, i (id)}
+      <button
+        type="button"
+        role="radio"
+        aria-checked={app.theme === id}
+        tabindex={app.theme === id ? 0 : -1}
+        class="theme-pill"
+        class:active={app.theme === id}
+        onclick={() => setTheme(id)}
+        onkeydown={(e) => arrows(e, i, (to) => setTheme(THEMES[to].id))}
+      >
+        {label}
+      </button>
+    {/each}
+  </div>
+</div>
+
+<div class="cb-brand-footer-card">
+  <div class="brand-left">
+    <BrandMark size={22} />
+    <div>
+      <div class="brand-name">Yelloud<sup class="tm">™</sup></div>
+      <div class="brand-tagline">Take Control of Your App Volumes</div>
+    </div>
+  </div>
+  <span class="brand-ver">v{app.version}</span>
+</div>
 
 <style>
-  main {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
+  .card-title {
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+
+  .ear-card {
     display: flex;
     flex-direction: column;
+    gap: 10px;
   }
-  h2 {
-    margin: 18px 14px 6px;
-    font-size: 14px;
-    font-weight: 650;
+  .ear-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
   }
-  dl {
-    margin: 2px 14px 0;
-    display: grid;
-    grid-template-columns: 112px 1fr;
-    gap: 3px 10px;
-    font-size: 13px;
+  .ear-pct {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    font-weight: 800;
   }
-  .off {
-    text-decoration: line-through;
+  .cb-dose-bar {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--cb-track);
+    overflow: hidden;
+    margin: 8px 0 6px;
   }
-  dt {
-    font-weight: 550;
+  .cb-dose-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.25s ease;
   }
-  dd {
-    margin: 0;
+  .ear-desc {
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: var(--cb-muted);
   }
-  .week {
-    flex: none;
-    position: relative;
-    margin: 0 14px;
-    height: 34px;
-    outline: 1px solid var(--ink);
+  .ear-divider {
+    border-top: 1px solid var(--cb-border);
+    padding-top: 10px;
   }
-  .week span {
-    position: absolute;
-    inset: 0 auto 0 0;
-    background: var(--normal);
-    border-right: 2px solid var(--ink);
+
+  .shortcuts-card {
+    padding: 0;
   }
-  .week b {
-    position: relative;
-    display: block;
-    padding: 0 9px;
-    font-size: 22px;
-    line-height: 34px;
-    font-variation-settings: "wdth" 84, "wght" 500;
+  .shortcuts-top {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--cb-border);
   }
-  p {
-    margin: 6px 14px 4px;
-    font-size: 13px;
+  .shortcuts-list {
+    padding: 10px 14px;
+    background: var(--cb-card-2);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: opacity 0.16s ease;
   }
-  footer {
-    margin: auto 14px 12px;
-    padding-top: 16px;
+  .shortcuts-list.dimmed {
+    opacity: 0.45;
+  }
+  .shortcut-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+  }
+  .keys {
+    display: flex;
+    gap: 4px;
+  }
+  .key-desc {
+    color: var(--cb-muted);
+  }
+
+  .tray-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .tray-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--cb-muted);
+  }
+  .tray-row {
+    display: flex;
+    justify-content: space-between;
     font-size: 12px;
+  }
+  .tray-val {
+    color: var(--cb-muted);
+  }
+
+  .theme-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .theme-sub {
+    font-size: 10.5px;
+    color: var(--cb-muted);
+    margin-top: 1px;
+  }
+  .theme-pills {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--cb-recessed);
+  }
+  .theme-pill {
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--cb-muted);
+    transition: all 0.15s ease;
+  }
+  .theme-pill:hover {
+    color: var(--cb-text);
+  }
+  .theme-pill.active {
+    background: var(--cb-card);
+    color: var(--cb-text);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  }
+
+  .cb-brand-footer-card {
+    background: linear-gradient(135deg, #0b1220, #162033);
+    border: 1px solid rgba(255, 212, 0, 0.28);
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: #f3f6fa;
+    flex-shrink: 0;
+  }
+  .brand-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .brand-name {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .tm {
+    font-size: 8px;
+    opacity: 0.75;
+    font-weight: 600;
+  }
+  .brand-tagline {
+    font-size: 9.8px;
+    color: #93a3b8;
+  }
+  .brand-ver {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #ffd400;
+    flex-shrink: 0;
   }
 </style>

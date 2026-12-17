@@ -239,7 +239,7 @@ impl<R: Registry> Attacher<R> {
             wanted.insert(DISABLE_ENHANCEMENTS.into(), Some(Value::Dword(0)));
         }
         if !had_fx_key {
-            wanted.insert(FX_TITLE.into(), Some(Value::Str("Open Sound Booster".into())));
+            wanted.insert(FX_TITLE.into(), Some(Value::Str("Yelloud".into())));
         }
 
         // Saved before anything is written, so an interrupted run can still be undone.
@@ -389,14 +389,14 @@ impl<R: Registry> Attacher<R> {
         let class = format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}");
         let server = format!(r"{class}\InprocServer32");
         self.reg.create_key(&server)?;
-        self.reg.set(&class, "", &text("Open Sound Booster System APO"))?;
+        self.reg.set(&class, "", &text("Yelloud System APO"))?;
         self.reg.set(&server, "", &text(dll))?;
         self.reg.set(&server, "ThreadingModel", &text("Both"))?;
 
         let apo = apo_key();
         self.reg.create_key(&apo)?;
-        self.reg.set(&apo, "FriendlyName", &text("Open Sound Booster System APO"))?;
-        self.reg.set(&apo, "Copyright", &text("Open Sound Booster Contributors"))?;
+        self.reg.set(&apo, "FriendlyName", &text("Yelloud System APO"))?;
+        self.reg.set(&apo, "Copyright", &text("Yelloud Contributors"))?;
         self.reg.set(&apo, "APOInterface0", &text(APO_INTERFACE))?;
         for (name, value) in [
             ("MajorVersion", 1),

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Open Sound Booster",
+  "productName": "Yelloud",
   "version": "0.6.0",
-  "identifier": "org.opensoundbooster.desktop",
+  "identifier": "app.yelloud.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -23,7 +23,8 @@
     "resources": {
       "native/osb_win_apo.dll": "osb_win_apo.dll",
       "native/osb-helper.exe": "osb-helper.exe",
-      "licenses/Archivo-OFL.txt": "licenses/Archivo-OFL.txt",
+      "licenses/Manrope-OFL.txt": "licenses/Manrope-OFL.txt",
+      "licenses/JetBrainsMono-OFL.txt": "licenses/JetBrainsMono-OFL.txt",
       "licenses/AutoEq-MIT.txt": "licenses/AutoEq-MIT.txt"
     },
     "icon": [
@@ -35,6 +36,11 @@
     "windows": {
       "nsis": {
         "installMode": "perMachine",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "windows/installer-header.bmp",
+        "uninstallerHeaderImage": "windows/installer-header.bmp",
+        "sidebarImage": "windows/installer-sidebar.bmp",
         "installerHooks": "./windows/hooks.nsh"
       }
     }
