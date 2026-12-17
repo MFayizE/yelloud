@@ -13,6 +13,8 @@
   &nbsp;·&nbsp;
   <a href="https://github.com/MFayizE/yelloud/releases/latest/download/Yelloud-Setup-arm64.exe">ARM version</a>
   &nbsp;·&nbsp;
+  <a href="https://mfayize.github.io/yelloud/">Website</a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/MFayizE/yelloud/releases">What's new</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/MFayizE/yelloud/issues">Report a problem</a>
