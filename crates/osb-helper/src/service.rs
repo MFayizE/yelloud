@@ -255,9 +255,13 @@ fn serve() -> Result<(), Box<dyn std::error::Error>> {
         let mut helper = Helper::new(dll.to_string_lossy().into_owned(), Log::open());
         Ok(helper.run(&signals)?)
     });
-    // A failure code makes Windows start the helper again after a while.
-    let code = if result.is_ok() { 0 } else { 1 };
-    report(ServiceState::Stopped, ServiceExitCode::ServiceSpecific(code))?;
+    // Windows starts the helper again after any service-specific code, even 0. So use one only if
+    // it stopped by mistake, not because it was told to.
+    let code = match &result {
+        Ok(()) => ServiceExitCode::Win32(0),
+        Err(_) => ServiceExitCode::ServiceSpecific(1),
+    };
+    report(ServiceState::Stopped, code)?;
     result
 }
 

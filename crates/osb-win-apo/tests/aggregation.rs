@@ -13,7 +13,9 @@ use std::sync::Once;
 use windows::core::{implement, Interface, GUID, HRESULT};
 use windows::Win32::Foundation::{BOOL, E_NOINTERFACE, E_NOTIMPL, S_OK};
 use windows::Win32::Media::Audio::Apo::*;
-use windows::Win32::Media::Audio::{PKEY_AudioEndpoint_GUID, WAVEFORMATEX};
+use windows::Win32::Media::Audio::{
+    PKEY_AudioEndpoint_Disable_SysFx, PKEY_AudioEndpoint_GUID, WAVEFORMATEX,
+};
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 use windows::Win32::System::Com::IClassFactory;
 use windows::Win32::UI::Shell::PropertiesSystem::{
@@ -208,13 +210,16 @@ fn mismatched_channel_counts_are_refused() {
     }
 }
 
-/// Property store of an endpoint that only knows its own GUID.
+/// Property store with a single value.
 #[implement(IPropertyStore)]
-struct EndpointProperties;
+struct OneProperty {
+    key: PROPERTYKEY,
+    value: PROPVARIANT,
+}
 
 const TEST_OUTPUT: &str = "{0B0B0B0B-1111-2222-3333-444444444444}";
 
-impl IPropertyStore_Impl for EndpointProperties_Impl {
+impl IPropertyStore_Impl for OneProperty_Impl {
     fn GetCount(&self) -> windows_core::Result<u32> {
         Ok(1)
     }
@@ -223,8 +228,8 @@ impl IPropertyStore_Impl for EndpointProperties_Impl {
     }
     fn GetValue(&self, key: *const PROPERTYKEY) -> windows_core::Result<PROPVARIANT> {
         let key = unsafe { &*key };
-        assert_eq!((key.fmtid, key.pid), (PKEY_AudioEndpoint_GUID.fmtid, 4));
-        Ok(PROPVARIANT::from(TEST_OUTPUT))
+        assert_eq!((key.fmtid, key.pid), (self.key.fmtid, self.key.pid));
+        Ok(self.value.clone())
     }
     fn SetValue(&self, _k: *const PROPERTYKEY, _v: *const PROPVARIANT) -> windows_core::Result<()> {
         Err(E_NOTIMPL.into())
@@ -234,14 +239,24 @@ impl IPropertyStore_Impl for EndpointProperties_Impl {
     }
 }
 
-/// Initializes the APO the way Windows does, for [`TEST_OUTPUT`].
-fn initialize(outer: &Outer) {
+/// Initializes the APO the way Windows does, for [`TEST_OUTPUT`]. `switched_off`: the user turned
+/// audio enhancements off for this device.
+fn initialize(outer: &Outer, switched_off: bool) {
+    let endpoint = OneProperty {
+        key: PKEY_AudioEndpoint_GUID,
+        value: PROPVARIANT::from(TEST_OUTPUT),
+    };
+    let effects = OneProperty {
+        key: PKEY_AudioEndpoint_Disable_SysFx,
+        value: PROPVARIANT::from(switched_off as u32),
+    };
     let init = APOInitSystemEffects2 {
         APOInit: APOInitBaseStruct {
             cbSize: std::mem::size_of::<APOInitSystemEffects2>() as u32,
             clsid: OSB_APO_CLSID,
         },
-        pAPOEndpointProperties: ManuallyDrop::new(Some(EndpointProperties.into())),
+        pAPOEndpointProperties: ManuallyDrop::new(Some(endpoint.into())),
+        pAPOSystemEffectsProperties: ManuallyDrop::new(Some(effects.into())),
         ..Default::default()
     };
     let bytes = unsafe {
@@ -249,6 +264,7 @@ fn initialize(outer: &Outer) {
     };
     unsafe { outer.query::<IAudioProcessingObject>().Initialize(bytes).unwrap() };
     drop(ManuallyDrop::into_inner(init.pAPOEndpointProperties));
+    drop(ManuallyDrop::into_inner(init.pAPOSystemEffectsProperties));
 }
 
 /// RMS gain, in dB, that the APO applies to a -20 dBFS 1 kHz stereo tone.
@@ -298,7 +314,7 @@ fn volume_reaches_the_audio() {
 
     let outer = Outer::new();
     outer.aggregate(&factory);
-    initialize(&outer);
+    initialize(&outer, false);
     let output = state
         .output(OutputId::parse(TEST_OUTPUT).unwrap())
         .expect("the APO must report under the device it was created for");
@@ -324,4 +340,13 @@ fn volume_reaches_the_audio() {
 
     state.set_bypass(true);
     assert!(gain_at(0.0).abs() < 0.1, "bypass must pass audio through untouched");
+    state.set_bypass(false);
+
+    let switched_off = Outer::new();
+    switched_off.aggregate(&factory);
+    initialize(&switched_off, true);
+    let beats = output.heartbeat.load(Ordering::Relaxed);
+    state.set_volume_percent(0.0);
+    assert!(measured_gain_db(&switched_off).abs() < 0.01, "the Windows switch must be obeyed");
+    assert_eq!(output.heartbeat.load(Ordering::Relaxed), beats, "and not count as boosting");
 }

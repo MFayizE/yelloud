@@ -32,7 +32,7 @@ use windows::Win32::Media::Audio::Apo::{
     IAudioSystemEffects_Impl,
     UNCOMPRESSEDAUDIOFORMAT,
 };
-use windows::Win32::Media::Audio::PKEY_AudioEndpoint_GUID;
+use windows::Win32::Media::Audio::{PKEY_AudioEndpoint_Disable_SysFx, PKEY_AudioEndpoint_GUID};
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 use windows::Win32::System::Com::{
     CoTaskMemAlloc, IClassFactory, IClassFactory_Impl,
@@ -53,19 +53,28 @@ fn record_stage(stage: u32) {
     }
 }
 
-/// The device this instance was created for. Every version of the initialization structure starts
-/// with the fields of `APOInitSystemEffects`.
-unsafe fn output_id_from_init(size: u32, data: *const u8) -> Option<OutputId> {
-    if data.is_null() || (size as usize) < std::mem::size_of::<APOInitSystemEffects>() {
-        return None;
-    }
-    let init = &*(data as *const APOInitSystemEffects);
-    let value = init
-        .pAPOEndpointProperties
-        .as_ref()?
-        .GetValue(&PKEY_AudioEndpoint_GUID)
-        .ok()?;
+/// Every version of the initialization structure starts with these fields.
+unsafe fn init_fields<'a>(size: u32, data: *const u8) -> Option<&'a APOInitSystemEffects> {
+    let complete = size as usize >= std::mem::size_of::<APOInitSystemEffects>();
+    (!data.is_null() && complete).then(|| &*(data as *const APOInitSystemEffects))
+}
+
+/// The device this instance was created for.
+fn output_id(init: &APOInitSystemEffects) -> Option<OutputId> {
+    let properties = init.pAPOEndpointProperties.as_ref()?;
+    let value = unsafe { properties.GetValue(&PKEY_AudioEndpoint_GUID) }.ok()?;
     OutputId::parse(&BSTR::try_from(&value).ok()?.to_string())
+}
+
+/// Whether the user turned audio enhancements off for this device. Windows runs the effects all the
+/// same and expects each of them to respect the setting.
+fn switched_off(init: &APOInitSystemEffects) -> bool {
+    let value = unsafe {
+        init.pAPOSystemEffectsProperties
+            .as_ref()
+            .and_then(|p| p.GetValue(&PKEY_AudioEndpoint_Disable_SysFx).ok())
+    };
+    value.and_then(|v| u32::try_from(&v).ok()).is_some_and(|v| v != 0)
 }
 
 fn apo_log(msg: &str) {
@@ -129,6 +138,8 @@ struct ApoState {
     shm: Option<ShmView>,
     shm_retry_counter: u32,
     output: OutputId,
+    /// Pass sound through untouched, and do not report it as boosted.
+    switched_off: bool,
 }
 
 impl ApoState {
@@ -158,6 +169,7 @@ impl Default for ApoState {
             shm: ShmView::open(false),
             shm_retry_counter: 0,
             output: OutputId::UNKNOWN,
+            switched_off: false,
         }
     }
 }
@@ -414,7 +426,9 @@ impl IAudioProcessingObject_Impl for OpenSoundBoosterApo {
         apo_log(&format!("Initialize: cbdatasize={cbdatasize}"));
         let st = unsafe { self.state_mut() };
         st.initialized = true;
-        st.output = unsafe { output_id_from_init(cbdatasize, pbydata) }.unwrap_or(OutputId::UNKNOWN);
+        let init = unsafe { init_fields(cbdatasize, pbydata) };
+        st.output = init.and_then(output_id).unwrap_or(OutputId::UNKNOWN);
+        st.switched_off = init.is_some_and(switched_off);
         if st.shm.is_none() {
             st.shm = ShmView::open(false);
         }
@@ -597,7 +611,7 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
             }
             out_prop.u32BufferFlags = BUFFER_SILENT;
             // Keep the heartbeat moving so the UI can tell "attached, but silent" from "not attached".
-            if let Some(output) = st.output() {
+            if let Some(output) = st.output().filter(|_| !st.switched_off) {
                 output.stage.store(STAGE_PROCESSING, Ordering::Relaxed);
                 output.heartbeat.fetch_add(1, Ordering::Relaxed);
             }
@@ -614,6 +628,9 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
             let out_ptr = out_prop.pBuffer as *mut f32;
             if out_prop.pBuffer != in_prop.pBuffer {
                 copy_nonoverlapping(in_ptr, out_ptr, total_samples);
+            }
+            if st.switched_off {
+                return;
             }
 
             // Lazily retry opening shared state if installer created it after audiodg started
