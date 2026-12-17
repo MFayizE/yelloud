@@ -1,0 +1,311 @@
+//! What the user chose for each playback device, kept in a file they can read and copy.
+
+use osb_dsp::equalizer::{EqBand, EqKind, EQ_BANDS};
+use osb_dsp::presets::Preset;
+use osb_dsp::BoosterParams;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+
+/// The first half of the engine's bands tunes the headphone, the second half is the user's own.
+const BANDS_EACH: usize = EQ_BANDS / 2;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sound {
+    #[default]
+    Clean,
+    Laptop,
+    Movie,
+    Voice,
+    Pure,
+}
+
+impl Sound {
+    pub fn from_id(id: u32) -> Self {
+        match id {
+            1 => Self::Laptop,
+            2 => Self::Movie,
+            3 => Self::Voice,
+            4 => Self::Pure,
+            _ => Self::Clean,
+        }
+    }
+
+    pub fn preset(self) -> Preset {
+        Preset::from_id(self as u32)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    Bell,
+    LowShelf,
+    HighShelf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Band {
+    pub shape: Shape,
+    pub hz: f32,
+    pub db: f32,
+    pub q: f32,
+}
+
+impl Band {
+    fn to_engine(self) -> EqBand {
+        EqBand {
+            kind: match self.shape {
+                Shape::Bell => EqKind::Bell,
+                Shape::LowShelf => EqKind::LowShelf,
+                Shape::HighShelf => EqKind::HighShelf,
+            },
+            freq_hz: self.hz,
+            gain_db: self.db,
+            q: self.q,
+        }
+    }
+}
+
+/// A measured correction for one headphone model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tuning {
+    pub headphone: String,
+    pub preamp_db: f32,
+    pub bands: Vec<Band>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Equalizer {
+    pub on: bool,
+    pub bands: Vec<Band>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceSettings {
+    /// So the settings can be found again when Windows gives the device a new identity, as it
+    /// does after a driver update or on another port.
+    pub name: String,
+    /// When the settings were last changed, in seconds since 1970.
+    pub changed: u64,
+    pub volume: f32,
+    pub sound: Sound,
+    pub night: bool,
+    pub ceiling_db: f32,
+    pub tuning: Option<Tuning>,
+    pub equalizer: Equalizer,
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            changed: 0,
+            volume: 100.0,
+            sound: Sound::default(),
+            night: false,
+            ceiling_db: -0.5,
+            tuning: None,
+            equalizer: Equalizer::default(),
+        }
+    }
+}
+
+impl DeviceSettings {
+    pub fn to_params(&self) -> BoosterParams {
+        let mut bands = [EqBand::default(); EQ_BANDS];
+        let (tuning, own) = bands.split_at_mut(BANDS_EACH);
+        let fill = |to: &mut [EqBand], from: &[Band]| {
+            to.iter_mut().zip(from).for_each(|(to, from)| *to = from.to_engine());
+        };
+        if let Some(t) = &self.tuning {
+            fill(tuning, &t.bands);
+        }
+        if self.equalizer.on {
+            fill(own, &self.equalizer.bands);
+        }
+        BoosterParams {
+            volume_percent: self.volume,
+            preset: self.sound.preset(),
+            bypass: false,
+            ceiling_dbtp: self.ceiling_db,
+            night: self.night,
+            preamp_db: self.tuning.as_ref().map_or(0.0, |t| t.preamp_db),
+            bands,
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Contents {
+    version: u32,
+    /// By the GUID of the device.
+    devices: BTreeMap<String, DeviceSettings>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    contents: Contents,
+    unsaved: bool,
+    pub is_new: bool,
+}
+
+impl Store {
+    pub fn open(path: PathBuf) -> Self {
+        let text = std::fs::read_to_string(&path);
+        let is_new = matches!(&text, Err(e) if e.kind() == io::ErrorKind::NotFound);
+        let contents = text.ok().and_then(|t| serde_json::from_str(&t).ok());
+        if contents.is_none() && !is_new {
+            // Keep what cannot be read, since the next save would overwrite it.
+            let _ = std::fs::rename(&path, path.with_extension("damaged.json"));
+        }
+        Self {
+            path,
+            contents: contents.unwrap_or_default(),
+            unsaved: false,
+            is_new,
+        }
+    }
+
+    /// Settings of this device, or of the one with the same name that was changed last.
+    pub fn get(&self, id: &str, name: &str) -> DeviceSettings {
+        let devices = &self.contents.devices;
+        let same_name = || {
+            let others = devices.values().filter(|d| !name.is_empty() && d.name == name);
+            others.max_by_key(|d| d.changed)
+        };
+        let found = devices.get(id).or_else(same_name);
+        DeviceSettings { name: name.to_string(), ..found.cloned().unwrap_or_default() }
+    }
+
+    pub fn set(&mut self, id: &str, settings: DeviceSettings) {
+        self.contents.devices.insert(id.to_string(), settings);
+        self.unsaved = true;
+    }
+
+    /// Writes the file if something changed. Goes through a second file, so that a power cut
+    /// leaves either the old settings or the new ones.
+    pub fn save(&mut self) -> io::Result<()> {
+        if !self.unsaved {
+            return Ok(());
+        }
+        self.contents.version = 1;
+        if let Some(folder) = self.path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let draft = self.path.with_extension("new.json");
+        std::fs::write(&draft, serde_json::to_string_pretty(&self.contents)?)?;
+        std::fs::rename(&draft, &self.path)?;
+        self.unsaved = false;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: &str = "{11111111-1111-1111-1111-111111111111}";
+    const B: &str = "{22222222-2222-2222-2222-222222222222}";
+
+    /// A folder of its own for every test, gone afterwards.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("osb-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            Self(path)
+        }
+        fn store(&self) -> Store {
+            Store::open(self.0.join("settings.json"))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn loud(name: &str, changed: u64) -> DeviceSettings {
+        let band = Band { shape: Shape::Bell, hz: 2500.0, db: -3.5, q: 1.2 };
+        DeviceSettings {
+            name: name.into(),
+            changed,
+            volume: 230.0,
+            sound: Sound::Movie,
+            night: true,
+            tuning: Some(Tuning { headphone: "X".into(), preamp_db: -5.0, bands: vec![band] }),
+            equalizer: Equalizer { on: true, bands: vec![band; 3] },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn settings_come_back_after_a_restart() {
+        let folder = Folder::new("restart");
+        let mut store = folder.store();
+        assert!(store.is_new);
+        store.set(A, loud("Speakers", 5));
+        store.save().unwrap();
+
+        let store = folder.store();
+        assert!(!store.is_new);
+        assert_eq!(store.get(A, "Speakers"), loud("Speakers", 5));
+        assert_eq!(store.get(B, "Headphones").volume, 100.0, "devices do not share settings");
+    }
+
+    #[test]
+    fn a_device_with_a_new_identity_keeps_its_settings() {
+        let folder = Folder::new("identity");
+        let mut store = folder.store();
+        store.set("{old}", DeviceSettings { volume: 120.0, ..loud("Speakers", 1) });
+        store.set("{newer}", DeviceSettings { volume: 180.0, ..loud("Speakers", 2) });
+        assert_eq!(store.get(A, "Speakers").volume, 180.0);
+        assert_eq!(store.get(A, "").volume, 100.0, "no name is not a match");
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_does_not_stop_the_app() {
+        let folder = Folder::new("damaged");
+        std::fs::create_dir_all(&folder.0).unwrap();
+        std::fs::write(folder.0.join("settings.json"), "{ not json").unwrap();
+        let mut store = folder.store();
+        assert!(!store.is_new);
+        assert_eq!(store.get(A, "Speakers").volume, 100.0);
+        store.set(A, loud("Speakers", 1));
+        store.save().unwrap();
+        let kept = std::fs::read_to_string(folder.0.join("settings.damaged.json")).unwrap();
+        assert_eq!(kept, "{ not json");
+    }
+
+    #[test]
+    fn missing_fields_get_their_defaults() {
+        let folder = Folder::new("missing");
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let text = format!(r#"{{ "devices": {{ "{A}": {{ "volume": 140.0 }} }} }}"#);
+        std::fs::write(folder.0.join("settings.json"), text).unwrap();
+        let expected = DeviceSettings { name: "S".into(), volume: 140.0, ..Default::default() };
+        assert_eq!(folder.store().get(A, "S"), expected);
+    }
+
+    #[test]
+    fn tuning_and_equalizer_use_separate_bands() {
+        let p = loud("Speakers", 1).to_params();
+        let used: Vec<usize> = (0..EQ_BANDS).filter(|i| p.bands[*i].kind != EqKind::Off).collect();
+        assert_eq!(used, [0, 10, 11, 12]);
+        assert_eq!((p.volume_percent, p.preset, p.preamp_db), (230.0, Preset::MovieNight, -5.0));
+
+        let mut off = loud("Speakers", 1);
+        off.equalizer.on = false;
+        off.tuning = None;
+        let p = off.to_params();
+        assert!(p.bands.iter().all(|b| b.kind == EqKind::Off) && p.preamp_db == 0.0);
+    }
+}

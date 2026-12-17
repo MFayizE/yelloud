@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 
 interface AudioDeviceInfo {
   id: string;
@@ -25,14 +24,15 @@ interface EngineTelemetry {
   output_true_peak_dbtp: number;
   agc_gain_db: number;
   limiter_gr_db: number;
-  volume_percent: number;
   is_running: boolean;
-  is_idle_silence: boolean;
 }
 
 interface UiSnapshot {
+  /** Settings belong to this playback device. */
+  device: string;
   volume_percent: number;
   preset_id: number;
+  night: boolean;
   bypass: boolean;
   ceiling_dbtp: number;
   active_mode: string;
@@ -58,6 +58,8 @@ const btnStop = document.getElementById("btn-stop")!;
 const statusLine = document.getElementById("status-line")!;
 const statusText = document.getElementById("status-text")!;
 const btnFix = document.getElementById("btn-fix")!;
+const deviceName = document.getElementById("device-name")!;
+const nightToggle = document.getElementById("night-toggle") as HTMLInputElement;
 const errorMsg = document.getElementById("error-msg")!;
 
 let currentVolume = 100;
@@ -177,33 +179,15 @@ async function syncSnapshot() {
   currentBypass = snap.bypass;
   btnBypass.textContent = currentBypass ? "Bypass: ON" : "Bypass: OFF";
   btnBypass.classList.toggle("active", currentBypass);
+  deviceName.textContent = snap.device || "MASTER LEVEL & BOOST";
+  nightToggle.checked = snap.night;
+  ceilingSelect.value = snap.ceiling_dbtp.toFixed(1);
 
   document.querySelectorAll<HTMLButtonElement>(".preset-btn").forEach((b) => {
     b.classList.toggle("active", Number(b.dataset.preset) === snap.preset_id);
   });
 
   applyTelemetry(snap);
-}
-
-async function setupHotkeys() {
-  try {
-    await unregisterAll();
-    await register("CommandOrControl+Alt+Up", (e) => {
-      if (e.state === "Pressed") void applyVolume(currentVolume + 10);
-    });
-    await register("CommandOrControl+Alt+Down", (e) => {
-      if (e.state === "Pressed") void applyVolume(currentVolume - 10);
-    });
-    await register("CommandOrControl+Alt+B", async (e) => {
-      if (e.state === "Pressed") {
-        currentBypass = !currentBypass;
-        await invoke("set_bypass", { bypass: currentBypass });
-        await syncSnapshot();
-      }
-    });
-  } catch {
-    // Non-fatal if another app claimed a shortcut
-  }
 }
 
 slider.addEventListener("input", () => {
@@ -238,6 +222,10 @@ btnBypass.addEventListener("click", async () => {
   currentBypass = !currentBypass;
   await invoke("set_bypass", { bypass: currentBypass });
   await syncSnapshot();
+});
+
+nightToggle.addEventListener("change", async () => {
+  await invoke("set_night", { night: nightToggle.checked });
 });
 
 ceilingSelect.addEventListener("change", async () => {
@@ -281,7 +269,6 @@ btnStop.addEventListener("click", async () => {
 void (async () => {
   await refreshDevices();
   await syncSnapshot();
-  await setupHotkeys();
   await listen("osb-state-changed", () => {
     void syncSnapshot();
   });

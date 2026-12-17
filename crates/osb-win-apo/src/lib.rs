@@ -6,7 +6,6 @@
 //! The audio engine only ever creates APOs through COM *aggregation*, so the object layout is
 //! written by hand: `windows-rs`' `#[implement]` macro cannot produce an aggregatable object.
 
-use osb_dsp::presets::Preset;
 use osb_dsp::{BoosterEngine, BoosterParams};
 use osb_shm::{OutputId, OutputState, ShmView, STAGE_PROCESSING};
 use std::cell::UnsafeCell;
@@ -119,15 +118,9 @@ fn copy_utf16_fixed<const N: usize>(src: &str, dst: &mut [u16; N]) {
     }
 }
 
-fn preset_from_id(id: u32) -> Preset {
-    match id {
-        1 => Preset::LaptopSpeakers,
-        2 => Preset::MovieNight,
-        3 => Preset::VoiceMeetings,
-        4 => Preset::PureUnity,
-        _ => Preset::CleanBoost,
-    }
-}
+/// Silence is processed this long before the APO goes to sleep, so that the limiter plays what it
+/// still holds back and the meters fall to zero instead of freezing.
+const TAIL_SECONDS: usize = 6;
 
 struct ApoState {
     initialized: bool,
@@ -140,9 +133,34 @@ struct ApoState {
     output: OutputId,
     /// Pass sound through untouched, and do not report it as boosted.
     switched_off: bool,
+    /// Which settings the engine runs with: boosting at all, and the revision of this device's.
+    applied: Option<(bool, Option<u32>)>,
+    silent_frames: usize,
 }
 
 impl ApoState {
+    /// Takes over settings that changed. Cheap when nothing did.
+    fn refresh_params(&mut self) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let state = self.shm.as_ref().map(ShmView::state).filter(|s| s.is_valid());
+        let settings = state.and_then(|s| s.output(self.output)).map(|o| &o.settings);
+        let boosting = state.is_some_and(|s| s.is_boosting());
+        let wanted = Some((boosting, settings.map(|s| s.revision())));
+        if self.applied == wanted {
+            return;
+        }
+        let params = match settings.map(|s| s.load()) {
+            Some(Some(params)) => params,
+            // The app is changing them right now. They will be complete for the next buffer.
+            Some(None) => return,
+            None => BoosterParams::default(),
+        };
+        engine.apply_params(BoosterParams { bypass: !boosting, ..params });
+        self.applied = wanted;
+    }
+
     /// This device's block in shared memory.
     fn output(&self) -> Option<&OutputState> {
         let state = self.shm.as_ref()?.state();
@@ -170,6 +188,8 @@ impl Default for ApoState {
             shm_retry_counter: 0,
             output: OutputId::UNKNOWN,
             switched_off: false,
+            applied: None,
+            silent_frames: 0,
         }
     }
 }
@@ -541,28 +561,18 @@ impl IAudioProcessingObjectConfiguration_Impl for OpenSoundBoosterApo {
             }
         }
 
-        let mut engine = BoosterEngine::new(st.sample_rate);
         if st.shm.is_none() {
             st.shm = ShmView::open(false);
         }
-        if let Some(shm) = st.shm.as_ref() {
-            let s = shm.state();
-            if s.is_valid() {
-                engine.apply_params(BoosterParams {
-                    volume_percent: s.volume_percent(),
-                    preset: preset_from_id(s.preset_id()),
-                    bypass: s.bypass(),
-                    ceiling_dbtp: s.ceiling_dbtp(),
-                });
-            }
-        }
-
         st.claim_output(6);
         if let Some(output) = st.output() {
             output.sample_rate.store(st.sample_rate as u32, Ordering::Relaxed);
             output.channels.store(st.channels as u32, Ordering::Relaxed);
         }
-        st.engine = Some(engine);
+        st.engine = Some(BoosterEngine::new(st.sample_rate, st.channels));
+        st.applied = None;
+        st.silent_frames = 0;
+        st.refresh_params();
         st.locked = true;
         record_stage(6);
         apo_log(&format!("LockForProcess OK: sr={} ch={}", st.sample_rate, st.channels));
@@ -600,111 +610,51 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
         let frames = in_prop.u32ValidFrameCount as usize;
         out_prop.u32ValidFrameCount = in_prop.u32ValidFrameCount;
 
-        let ch = st.channels.max(1);
-        let total_samples = frames * ch;
+        let samples = frames * st.channels.max(1);
+        let silent = in_prop.u32BufferFlags == BUFFER_SILENT || in_prop.pBuffer == 0;
+        st.silent_frames = if silent { st.silent_frames.saturating_add(frames) } else { 0 };
+        let asleep = st.silent_frames > st.sample_rate as usize * TAIL_SECONDS;
 
-        if in_prop.u32BufferFlags == BUFFER_SILENT || in_prop.pBuffer == 0 || frames == 0 {
-            if out_prop.pBuffer != 0 && out_prop.pBuffer != in_prop.pBuffer && total_samples > 0 {
-                unsafe {
-                    std::ptr::write_bytes(out_prop.pBuffer as *mut f32, 0, total_samples);
-                }
-            }
-            out_prop.u32BufferFlags = BUFFER_SILENT;
-            // Keep the heartbeat moving so the UI can tell "attached, but silent" from "not attached".
-            if let Some(output) = st.output().filter(|_| !st.switched_off) {
-                output.stage.store(STAGE_PROCESSING, Ordering::Relaxed);
-                output.heartbeat.fetch_add(1, Ordering::Relaxed);
-            }
+        out_prop.u32BufferFlags = if silent && (asleep || st.switched_off) {
+            BUFFER_SILENT
+        } else {
+            BUFFER_VALID
+        };
+        if frames == 0 || out_prop.pBuffer == 0 {
             return;
         }
 
-        out_prop.u32BufferFlags = BUFFER_VALID;
-        if out_prop.pBuffer == 0 {
+        let buffer = unsafe {
+            let out = out_prop.pBuffer as *mut f32;
+            if silent {
+                // What is in a buffer marked as silent is undefined.
+                std::ptr::write_bytes(out, 0, samples);
+            } else if out_prop.pBuffer != in_prop.pBuffer {
+                copy_nonoverlapping(in_prop.pBuffer as *const f32, out, samples);
+            }
+            std::slice::from_raw_parts_mut(out, samples)
+        };
+        if st.switched_off {
             return;
         }
 
-        unsafe {
-            let in_ptr = in_prop.pBuffer as *const f32;
-            let out_ptr = out_prop.pBuffer as *mut f32;
-            if out_prop.pBuffer != in_prop.pBuffer {
-                copy_nonoverlapping(in_ptr, out_ptr, total_samples);
+        // Lazily retry opening shared state if installer created it after audiodg started
+        if st.shm.is_none() {
+            st.shm_retry_counter = st.shm_retry_counter.wrapping_add(1);
+            if st.shm_retry_counter.is_multiple_of(100) {
+                st.shm = ShmView::open(false);
+                st.claim_output(6);
             }
-            if st.switched_off {
-                return;
+        }
+
+        if !asleep {
+            st.refresh_params();
+            if let Some(engine) = st.engine.as_mut() {
+                engine.process(buffer);
             }
-
-            // Lazily retry opening shared state if installer created it after audiodg started
-            if st.shm.is_none() {
-                st.shm_retry_counter = st.shm_retry_counter.wrapping_add(1);
-                if st.shm_retry_counter % 100 == 0 {
-                    st.shm = ShmView::open(false);
-                    st.claim_output(6);
-                }
-            }
-
-            let Some(engine) = st.engine.as_mut() else {
-                return;
-            };
-
-            if let Some(shm) = st.shm.as_ref() {
-                let s = shm.state();
-                if s.is_valid() {
-                    let vol = s.volume_percent();
-                    let preset = preset_from_id(s.preset_id());
-                    let bypass = s.bypass();
-                    let ceiling = s.ceiling_dbtp();
-                    let cur = engine.params();
-                    if vol != cur.volume_percent
-                        || preset != cur.preset
-                        || bypass != cur.bypass
-                        || ceiling != cur.ceiling_dbtp
-                    {
-                        engine.apply_params(BoosterParams {
-                            volume_percent: vol,
-                            preset,
-                            bypass,
-                            ceiling_dbtp: ceiling,
-                        });
-                    }
-                }
-            }
-
-            let out_slice = std::slice::from_raw_parts_mut(out_ptr, total_samples);
-            match ch {
-                2 => engine.process_interleaved_stereo(out_slice),
-                1 => {
-                    for s in out_slice.iter_mut() {
-                        let (l, _) = engine.process_frame(*s, *s);
-                        *s = l;
-                    }
-                }
-                _ => {
-                    // Multichannel (e.g. 5.1/7.1): process FL/FR with full DSP and apply
-                    // effective overall gain + soft safety ceiling to remaining channels.
-                    for frame in out_slice.chunks_exact_mut(ch) {
-                        let in_l = frame[0];
-                        let in_r = frame[1];
-                        let (out_l, out_r) = engine.process_frame(in_l, in_r);
-                        frame[0] = out_l;
-                        frame[1] = out_r;
-
-                        let in_mag = in_l.abs().max(in_r.abs());
-                        let ratio = if in_mag > 1.0e-4 {
-                            (out_l.abs().max(out_r.abs()) / in_mag).clamp(0.0, 5.0)
-                        } else if engine.params().bypass {
-                            1.0
-                        } else {
-                            (engine.params().volume_percent * 0.01).clamp(0.0, 4.0)
-                        };
-                        for c in &mut frame[2..] {
-                            *c = (*c * ratio).clamp(-0.94, 0.94);
-                        }
-                    }
-                }
-            }
-
-            let m = engine.meters();
-            if let Some(output) = st.output() {
+        }
+        if let Some(output) = st.output() {
+            if let Some(m) = st.engine.as_ref().filter(|_| !asleep).map(BoosterEngine::meters) {
                 for (field, value) in [
                     (&output.input_lufs_bits, m.input_momentary_lufs),
                     (&output.output_lufs_bits, m.output_momentary_lufs),
@@ -715,9 +665,11 @@ impl IAudioProcessingObjectRT_Impl for OpenSoundBoosterApo {
                 ] {
                     field.store(value.to_bits(), Ordering::Relaxed);
                 }
-                output.stage.store(STAGE_PROCESSING, Ordering::Relaxed);
-                output.heartbeat.fetch_add(1, Ordering::Relaxed);
             }
+            // Keeps moving in silence, so the app can tell "attached, but silent" from "not
+            // attached".
+            output.stage.store(STAGE_PROCESSING, Ordering::Relaxed);
+            output.heartbeat.fetch_add(1, Ordering::Relaxed);
         }
     }
 

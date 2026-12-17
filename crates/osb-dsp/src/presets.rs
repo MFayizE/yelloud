@@ -23,6 +23,16 @@ pub struct PresetProfile {
 }
 
 impl Preset {
+    pub fn from_id(id: u32) -> Self {
+        match id {
+            1 => Self::LaptopSpeakers,
+            2 => Self::MovieNight,
+            3 => Self::VoiceMeetings,
+            4 => Self::PureUnity,
+            _ => Self::CleanBoost,
+        }
+    }
+
     pub fn profile(self) -> PresetProfile {
         match self {
             Preset::CleanBoost => PresetProfile {

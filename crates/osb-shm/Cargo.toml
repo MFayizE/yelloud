@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Lock-free cross-process shared memory state between Open Sound Booster UI and audiodg.exe APO"
 
+[dependencies]
+osb-dsp = { path = "../osb-dsp" }
+
 [dependencies.windows]
 version = "0.58"
 features = [

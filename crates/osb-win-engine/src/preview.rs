@@ -80,9 +80,6 @@ impl PreviewPlayer {
         let t_state = Arc::clone(&state);
         let stop_raw = stop_event.0 as usize;
 
-        state.set_running(true);
-        state.set_idle_silence(false);
-
         let handle = thread::Builder::new()
             .name("osb-preview-player".into())
             .spawn(move || {
@@ -115,7 +112,7 @@ impl PreviewPlayer {
             }
             self.stop_event = HANDLE::default();
         }
-        self.state.set_running(false);
+        self.state.publish_silence();
     }
 }
 
@@ -165,7 +162,7 @@ fn run_preview_loop(
         let buf_frames = client.GetBufferSize()? as usize;
         let render: IAudioRenderClient = client.GetService()?;
 
-        let mut engine = BoosterEngine::new(sample_rate as f64);
+        let mut engine = BoosterEngine::new(sample_rate as f64, 2);
         let mut work_buf = vec![0.0_f32; buf_frames.max(2048) * 2];
         let mut phase = 0_u64;
         let mut wav_idx = 0_usize;
@@ -185,12 +182,8 @@ fn run_preview_loop(
                 continue;
             }
 
-            let params = state.read_params();
-            if params.volume_percent != engine.params().volume_percent
-                || params.preset != engine.params().preset
-                || params.bypass != engine.params().bypass
-                || params.ceiling_dbtp != engine.params().ceiling_dbtp
-            {
+            let params = state.params();
+            if params != *engine.params() {
                 engine.apply_params(params);
             }
 
@@ -227,7 +220,7 @@ fn run_preview_loop(
             // With the APO attached the tone is boosted downstream; doing it here too would apply
             // the volume twice.
             if !state.system_apo_active() {
-                engine.process_interleaved_stereo(block);
+                engine.process(block);
             }
 
             if let Ok(ptr) = render.GetBuffer(avail as u32) {
@@ -247,6 +240,6 @@ fn run_preview_loop(
             let _ = AvRevertMmThreadCharacteristics(h);
         }
     }
-    state.set_running(false);
+    state.publish_silence();
     Ok(())
 }

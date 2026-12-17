@@ -1,9 +1,19 @@
 //! Cross-process lock-free memory-mapped state (`C:\ProgramData\OpenSoundBooster\state.shm`)
 //! shared between `audiodg.exe` (`osb_win_apo.dll`) and `open-sound-booster-app.exe`.
+//!
+//! Every playback device has its own block: the app writes the settings in it, the APO the meters.
+//! Nothing is boosted unless the app is running and says so.
 
+mod settings;
+
+pub use settings::OutputSettings;
+
+use osb_dsp::presets::Preset;
+use osb_dsp::BoosterParams;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Storage::FileSystem::{
@@ -18,10 +28,12 @@ use windows::Win32::System::Memory::{
 pub const SHM_DIR: &str = r"C:\ProgramData\OpenSoundBooster";
 pub const SHM_PATH: &str = r"C:\ProgramData\OpenSoundBooster\state.shm";
 pub const SHM_MAGIC: u32 = 0x4F53_4231; // "OSB1"
-pub const SHM_VERSION: u32 = 3;
-/// Version 0.1 of the app. Its settings sit at the same offsets and are carried over.
-const SHM_VERSION_WITH_SAME_SETTINGS: u32 = 2;
-const SHM_SIZE: usize = 4096;
+pub const SHM_VERSION: u32 = 4;
+/// Up to app version 0.3 there was one setting for all devices, always at the same place.
+const VERSIONS_WITH_SHARED_SETTINGS: std::ops::RangeInclusive<u32> = 2..=3;
+const SHM_SIZE: usize = 32 * 1024;
+/// The app counts as running this long after its last sign of life.
+const ALIVE_FOR_MS: u64 = 10_000;
 const MAX_OUTPUTS: usize = 62;
 
 /// `apo_stage` / `OutputState::stage` once audio is being processed.
@@ -46,7 +58,7 @@ impl OutputId {
     }
 }
 
-/// Meters and life signs of one playback device, written by the APO.
+/// One playback device.
 #[repr(C)]
 pub struct OutputState {
     id_high: AtomicU64,
@@ -64,6 +76,7 @@ pub struct OutputState {
     /// Counts processed buffers, silent ones included. Only a *moving* heartbeat means anything:
     /// the file outlives reboots.
     pub heartbeat: AtomicU64,
+    pub settings: OutputSettings,
 }
 
 impl OutputState {
@@ -80,6 +93,7 @@ impl OutputState {
             field.store(0, Ordering::Relaxed);
         }
         self.heartbeat.store(0, Ordering::Relaxed);
+        self.settings.store(&BoosterParams::default());
     }
 
     fn reset_meters(&self) {
@@ -101,16 +115,19 @@ pub struct OsbShmState {
     pub magic: AtomicU32,
     pub version: AtomicU32,
 
-    // Control parameters (written by UI, read by APO)
-    pub volume_percent_bits: AtomicU32,
-    pub preset_id: AtomicU32,
-    pub bypass: AtomicBool,
-    pub _pad: [u8; 3],
-    pub ceiling_dbtp_bits: AtomicU32,
+    /// What the user had set before every device got its own settings. The app takes it over the
+    /// first time it runs.
+    old_volume_bits: AtomicU32,
+    old_preset: AtomicU32,
+    _pad: [u32; 2],
 
     /// How far Windows got with loading the APO the last time, for any device.
     pub apo_stage: AtomicU32,
-    _pad2: u32,
+    /// The user wants sound to be boosted. Off means that everything passes through untouched.
+    boosting: AtomicBool,
+    _pad2: [u8; 3],
+    /// Last sign of life of the app, in milliseconds since 1970.
+    app_seen: AtomicU64,
 
     outputs: [OutputState; MAX_OUTPUTS],
 }
@@ -119,17 +136,15 @@ const _: () = assert!(std::mem::size_of::<OsbShmState>() <= SHM_SIZE);
 
 impl OsbShmState {
     pub fn init_defaults(&self) {
-        let keep_settings = self.magic.load(Ordering::Acquire) == SHM_MAGIC
-            && self.version.load(Ordering::Acquire) == SHM_VERSION_WITH_SAME_SETTINGS;
-        if !keep_settings {
-            self.volume_percent_bits
-                .store(100.0_f32.to_bits(), Ordering::Relaxed);
-            self.preset_id.store(0, Ordering::Relaxed);
-            self.bypass.store(false, Ordering::Relaxed);
-            self.ceiling_dbtp_bits
-                .store((-0.5_f32).to_bits(), Ordering::Relaxed);
+        let upgrading = self.magic.load(Ordering::Acquire) == SHM_MAGIC
+            && VERSIONS_WITH_SHARED_SETTINGS.contains(&self.version.load(Ordering::Acquire));
+        if !upgrading {
+            self.old_volume_bits.store(100.0_f32.to_bits(), Ordering::Relaxed);
+            self.old_preset.store(0, Ordering::Relaxed);
         }
         self.apo_stage.store(0, Ordering::Relaxed);
+        self.boosting.store(false, Ordering::Relaxed);
+        self.app_seen.store(0, Ordering::Relaxed);
         self.outputs.iter().for_each(OutputState::clear);
         self.magic.store(SHM_MAGIC, Ordering::Release);
         self.version.store(SHM_VERSION, Ordering::Release);
@@ -152,6 +167,7 @@ impl OsbShmState {
                     .is_ok()
         })?;
         mine.reset_meters();
+        mine.settings.store(&BoosterParams::default());
         mine.id_low.store(low, Ordering::Release);
 
         // Another instance may have claimed a block for the same device at the same time. Everyone
@@ -168,44 +184,36 @@ impl OsbShmState {
             && self.version.load(Ordering::Relaxed) == SHM_VERSION
     }
 
-    pub fn set_volume_percent(&self, v: f32) {
-        self.volume_percent_bits
-            .store(v.clamp(0.0, 500.0).to_bits(), Ordering::Relaxed);
-    }
-
-    pub fn volume_percent(&self) -> f32 {
-        f32::from_bits(self.volume_percent_bits.load(Ordering::Relaxed)).clamp(0.0, 500.0)
-    }
-
-    pub fn set_preset_id(&self, id: u32) {
-        self.preset_id.store(id, Ordering::Relaxed);
-    }
-
-    pub fn preset_id(&self) -> u32 {
-        self.preset_id.load(Ordering::Relaxed)
-    }
-
-    pub fn set_bypass(&self, b: bool) {
-        self.bypass.store(b, Ordering::Relaxed);
-    }
-
-    pub fn bypass(&self) -> bool {
-        self.bypass.load(Ordering::Relaxed)
-    }
-
-    pub fn set_ceiling_dbtp(&self, c: f32) {
-        self.ceiling_dbtp_bits
-            .store(c.clamp(-6.0, -0.05).to_bits(), Ordering::Relaxed);
-    }
-
-    pub fn ceiling_dbtp(&self) -> f32 {
-        let v = f32::from_bits(self.ceiling_dbtp_bits.load(Ordering::Relaxed));
-        if v.is_finite() {
-            v.clamp(-6.0, -0.05)
-        } else {
-            -0.5
+    /// Level and preset that applied to all devices before the upgrade, or the defaults.
+    pub fn old_settings(&self) -> BoosterParams {
+        let volume = f32::from_bits(self.old_volume_bits.load(Ordering::Relaxed));
+        BoosterParams {
+            volume_percent: if volume.is_finite() { volume.clamp(0.0, 500.0) } else { 100.0 },
+            preset: Preset::from_id(self.old_preset.load(Ordering::Relaxed)),
+            ..Default::default()
         }
     }
+
+    /// To be called by the app at least every few seconds, as long as it runs. If it crashes, the
+    /// boost must not stay on with nobody there to turn it down.
+    pub fn app_is_here(&self, boosting: bool) {
+        self.boosting.store(boosting, Ordering::Relaxed);
+        self.app_seen.store(now_ms(), Ordering::Relaxed);
+    }
+
+    /// Whether sound is to be changed at all.
+    #[inline]
+    pub fn is_boosting(&self) -> bool {
+        // The file outlives reboots, and clocks can be set back, so a time in the future is no
+        // sign of life either.
+        self.boosting.load(Ordering::Relaxed)
+            && now_ms().abs_diff(self.app_seen.load(Ordering::Relaxed)) < ALIVE_FOR_MS
+    }
+}
+
+/// Cheap enough for the audio thread: Windows answers this from shared memory.
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
 }
 
 /// Where the shared state lives. Debug builds can be pointed elsewhere, so tests never touch the
@@ -350,14 +358,82 @@ mod tests {
     }
 
     #[test]
-    fn upgrading_from_version_2_keeps_the_settings() {
+    fn upgrading_hands_over_the_settings_shared_by_all_devices() {
+        // As laid out by versions 2 and 3: volume at byte 8, preset at byte 12.
+        for version in VERSIONS_WITH_SHARED_SETTINGS {
+            let state = blank();
+            let words = &*state as *const OsbShmState as *mut u32;
+            unsafe {
+                words.write(SHM_MAGIC);
+                words.add(1).write(version);
+                words.add(2).write(250.0_f32.to_bits());
+                words.add(3).write(3);
+            }
+            state.init_defaults();
+            assert!(state.is_valid());
+            let old = state.old_settings();
+            assert_eq!((old.volume_percent, old.preset), (250.0, Preset::VoiceMeetings));
+        }
+        let fresh = blank();
+        fresh.init_defaults();
+        assert_eq!(fresh.old_settings(), BoosterParams::default());
+    }
+
+    #[test]
+    fn nothing_is_boosted_without_the_app() {
         let state = blank();
-        state.magic.store(SHM_MAGIC, Ordering::Relaxed);
-        state.version.store(2, Ordering::Relaxed);
-        state.set_volume_percent(250.0);
-        state.set_preset_id(3);
         state.init_defaults();
-        assert!(state.is_valid());
-        assert_eq!((state.volume_percent(), state.preset_id()), (250.0, 3));
+        assert!(!state.is_boosting());
+        state.app_is_here(true);
+        assert!(state.is_boosting());
+        state.app_is_here(false);
+        assert!(!state.is_boosting(), "switched off");
+        state.app_is_here(true);
+        for seen in [now_ms() - ALIVE_FOR_MS - 1, now_ms() + 2 * ALIVE_FOR_MS] {
+            state.app_seen.store(seen, Ordering::Relaxed);
+            assert!(!state.is_boosting(), "the app is gone");
+        }
+    }
+
+    #[test]
+    fn a_new_device_starts_at_its_normal_volume() {
+        let state = blank();
+        state.init_defaults();
+        let output = state.claim_output(OutputId(9 << 64 | 9)).unwrap();
+        assert_eq!(output.settings.load(), Some(BoosterParams::default()));
+    }
+
+    /// During an update the audio engine still runs the old effect, which holds on to the smaller
+    /// state file of its version.
+    #[test]
+    fn an_old_state_file_in_use_can_be_upgraded() {
+        let path = std::env::temp_dir().join(format!("osb-upgrade-{}.shm", std::process::id()));
+        let mut old = vec![0_u8; 4096];
+        for (i, word) in [SHM_MAGIC, 3, 175.0_f32.to_bits(), 2].into_iter().enumerate() {
+            old[i * 4..][..4].copy_from_slice(&word.to_le_bytes());
+        }
+        std::fs::write(&path, old).unwrap();
+        std::env::set_var("OSB_STATE_FILE", &path);
+
+        use std::os::windows::io::AsRawHandle;
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        unsafe {
+            let handle = HANDLE(file.as_raw_handle());
+            let mapping = CreateFileMappingW(handle, None, PAGE_READWRITE, 0, 4096, None).unwrap();
+            let held = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 4096);
+            assert!(!held.Value.is_null());
+
+            let view = ShmView::open(true).expect("the file can grow while in use");
+            assert!(view.state().is_valid());
+            assert_eq!(view.state().old_settings().volume_percent, 175.0);
+            assert!(view.state().claim_output(OutputId(5 << 64 | 5)).is_some());
+            // The old effect sees that the file is not for it any more.
+            assert_eq!(*(held.Value as *const u32).add(1), SHM_VERSION);
+
+            let _ = UnmapViewOfFile(held);
+            let _ = CloseHandle(mapping);
+        }
+        drop(file);
+        let _ = std::fs::remove_file(path);
     }
 }

@@ -495,3 +495,10 @@ select {
   gap: 8px;
   margin-top: 10px;
 }
+
+.night-toggle {
+  display: block;
+  margin: 8px 0;
+  font-size: 0.82rem;
+  cursor: pointer;
+}

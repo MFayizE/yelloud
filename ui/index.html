@@ -26,7 +26,7 @@
         <!-- Left Column: Volume / Boost Control & Presets -->
         <section class="card hero-card">
           <div class="dial-header">
-            <span class="label">MASTER LEVEL &amp; BOOST</span>
+            <span class="label" id="device-name">MASTER LEVEL &amp; BOOST</span>
             <span class="db-readout" id="db-readout">0.0 dB (Unity)</span>
           </div>
 
@@ -88,6 +88,7 @@
 
           <div class="presets-block">
             <div class="label">SMART DSP PRESETS</div>
+            <label class="night-toggle"><input type="checkbox" id="night-toggle" /> Night mode: quieter bangs, clearer speech</label>
             <div class="preset-grid" id="preset-grid">
               <button class="preset-btn active" data-preset="0">
                 <strong>Clean Boost</strong>

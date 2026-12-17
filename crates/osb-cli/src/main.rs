@@ -107,16 +107,17 @@ fn run_process(
         raw_samples
     };
 
-    let mut engine = BoosterEngine::new(spec.sample_rate as f64);
+    let mut engine = BoosterEngine::new(spec.sample_rate as f64, 2);
     engine.apply_params(BoosterParams {
         volume_percent: volume,
         preset,
         bypass: false,
         ceiling_dbtp: ceiling,
+        ..Default::default()
     });
 
     let start = Instant::now();
-    engine.process_interleaved_stereo(&mut stereo);
+    engine.process(&mut stereo);
     let elapsed = start.elapsed();
 
     let meters = engine.meters();
@@ -176,12 +177,13 @@ fn run_bench(volume: f32, preset: Preset) {
         stereo.push(sig);
     }
 
-    let mut engine = BoosterEngine::new(sr as f64);
+    let mut engine = BoosterEngine::new(sr as f64, 2);
     engine.apply_params(BoosterParams {
         volume_percent: volume,
         preset,
         bypass: false,
         ceiling_dbtp: -0.5,
+        ..Default::default()
     });
 
     let start = Instant::now();
@@ -190,7 +192,7 @@ fn run_bench(volume: f32, preset: Preset) {
     let mut quiet_out_rms_acc = 0.0_f64;
     let mut silence_out_rms_acc = 0.0_f64;
     for (block_idx, chunk) in stereo.chunks_exact_mut(480 * 2).enumerate() {
-        engine.process_interleaved_stereo(chunk);
+        engine.process(chunk);
         for &s in chunk.iter() {
             max_peak = max_peak.max(s.abs());
         }

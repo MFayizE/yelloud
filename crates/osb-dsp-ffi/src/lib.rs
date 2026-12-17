@@ -11,7 +11,7 @@ pub struct OsbHandle {
 #[no_mangle]
 pub extern "C" fn osb_create(sample_rate: f64) -> *mut OsbHandle {
     let boxed = Box::new(OsbHandle {
-        engine: BoosterEngine::new(sample_rate),
+        engine: BoosterEngine::new(sample_rate, 2),
     });
     Box::into_raw(boxed)
 }
@@ -30,7 +30,9 @@ pub unsafe extern "C" fn osb_destroy(handle: *mut OsbHandle) {
 #[no_mangle]
 pub unsafe extern "C" fn osb_set_sample_rate(handle: *mut OsbHandle, sample_rate: f64) {
     if let Some(h) = handle.as_mut() {
-        h.engine.set_sample_rate(sample_rate);
+        let params = *h.engine.params();
+        h.engine = BoosterEngine::new(sample_rate, 2);
+        h.engine.apply_params(params);
     }
 }
 
@@ -45,18 +47,12 @@ pub unsafe extern "C" fn osb_set_params(
     ceiling_dbtp: f32,
 ) {
     if let Some(h) = handle.as_mut() {
-        let preset = match preset_id {
-            1 => Preset::LaptopSpeakers,
-            2 => Preset::MovieNight,
-            3 => Preset::VoiceMeetings,
-            4 => Preset::PureUnity,
-            _ => Preset::CleanBoost,
-        };
         h.engine.apply_params(BoosterParams {
             volume_percent,
-            preset,
+            preset: Preset::from_id(preset_id),
             bypass: bypass != 0,
             ceiling_dbtp,
+            ..Default::default()
         });
     }
 }
@@ -73,7 +69,7 @@ pub unsafe extern "C" fn osb_process_interleaved_f32(
     if let Some(h) = handle.as_mut() {
         if !interleaved.is_null() && frames > 0 {
             let slice = core::slice::from_raw_parts_mut(interleaved, frames * 2);
-            h.engine.process_interleaved_stereo(slice);
+            h.engine.process(slice);
         }
     }
 }
