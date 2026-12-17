@@ -56,7 +56,7 @@ jobs:
         run: |
           python scripts/check_imports.py ${{ matrix.arch }} \
             ui/src-tauri/native/osb_win_apo.dll \
-            ui/src-tauri/native/osb-apo-setup.exe \
+            ui/src-tauri/native/osb-helper.exe \
             target/${{ matrix.target }}/release/open-sound-booster-app.exe
 
       - uses: actions/upload-artifact@v4

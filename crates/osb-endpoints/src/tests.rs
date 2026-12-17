@@ -1,78 +1,10 @@
+use super::fake::{Fake, Keys};
 use super::*;
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::rc::Rc;
 
 const FX: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}";
 const VENDOR: &str = "{BABAE75F-A7AA-4A13-B1F7-BB2716FD003E}";
 const VENDOR_2: &str = "{13AB3EBD-137E-4903-9D89-60BE8277FD17}";
 const DEVICE: &str = "{11111111-1111-1111-1111-111111111111}";
-const WINDOWS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
-
-type Keys = BTreeMap<String, BTreeMap<String, Value>>;
-
-/// Registry in memory. Clones share the same contents.
-#[derive(Clone, Default)]
-struct Fake {
-    keys: Rc<RefCell<Keys>>,
-    /// Writes to this value are silently dropped, like a driver that guards its settings.
-    guarded: Rc<RefCell<Option<String>>>,
-}
-
-impl Registry for Fake {
-    fn subkeys(&self, key: &str) -> Vec<String> {
-        let prefix = format!("{}\\", key.to_lowercase());
-        let mut names: Vec<String> = self
-            .keys
-            .borrow()
-            .keys()
-            .filter_map(|k| k.strip_prefix(&prefix))
-            .map(|rest| rest.split('\\').next().unwrap().to_string())
-            .collect();
-        names.dedup();
-        names
-    }
-    fn exists(&self, key: &str) -> bool {
-        self.keys.borrow().contains_key(&key.to_lowercase())
-    }
-    fn get(&self, key: &str, name: &str) -> Option<Value> {
-        let keys = self.keys.borrow();
-        keys.get(&key.to_lowercase())?.get(&name.to_lowercase()).cloned()
-    }
-    fn set(&self, key: &str, name: &str, value: &Value) -> io::Result<()> {
-        if self.guarded.borrow().as_deref() == Some(name) {
-            return Ok(());
-        }
-        self.keys
-            .borrow_mut()
-            .get_mut(&key.to_lowercase())
-            .ok_or(io::ErrorKind::NotFound)?
-            .insert(name.to_lowercase(), value.clone());
-        Ok(())
-    }
-    fn delete_value(&self, key: &str, name: &str) -> io::Result<()> {
-        if let Some(k) = self.keys.borrow_mut().get_mut(&key.to_lowercase()) {
-            k.remove(&name.to_lowercase());
-        }
-        Ok(())
-    }
-    fn create_key(&self, key: &str) -> io::Result<()> {
-        let key = key.to_lowercase();
-        let ends = key.match_indices('\\').map(|(i, _)| i).chain([key.len()]);
-        for end in ends {
-            self.keys.borrow_mut().entry(key[..end].into()).or_default();
-        }
-        Ok(())
-    }
-    fn delete_key(&self, key: &str) -> io::Result<()> {
-        let key = key.to_lowercase();
-        let below = format!("{key}\\");
-        self.keys
-            .borrow_mut()
-            .retain(|k, _| *k != key && !k.starts_with(&below));
-        Ok(())
-    }
-}
 
 fn text(s: &str) -> Value {
     Value::Str(s.into())
@@ -88,24 +20,8 @@ fn fx(n: u32) -> String {
 
 /// A PC with one connected device. `effects: None` means no effect settings at all.
 fn pc(build: &str, combined: bool, effects: Option<&[(u32, Value)]>) -> Fake {
-    let reg = Fake::default();
-    let device = format!("{RENDER_ROOT}\\{DEVICE}");
-    for key in [WINDOWS, &device, &format!("{device}\\Properties")] {
-        reg.create_key(key).unwrap();
-    }
-    reg.set(WINDOWS, "CurrentBuildNumber", &text(build)).unwrap();
-    reg.set(&device, "DeviceState", &Value::Dword(1)).unwrap();
-    if combined {
-        let name = "{b3f8fa53-0004-438e-9003-51a46e139bfc},41";
-        reg.set(&format!("{device}\\Properties"), name, &Value::Dword(1)).unwrap();
-    }
-    if let Some(effects) = effects {
-        let key = fx_key_of(DEVICE);
-        reg.create_key(&key).unwrap();
-        for (n, v) in effects {
-            reg.set(&key, &fx(*n), v).unwrap();
-        }
-    }
+    let reg = Fake::pc(build);
+    reg.add_device(DEVICE, combined, effects);
     reg
 }
 

@@ -6,12 +6,15 @@
 mod audio_service;
 mod backup;
 mod endpoint;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
+pub mod helper;
 mod registry;
 #[cfg(test)]
 mod tests;
 mod windows_registry;
 
-pub use audio_service::restart_audio_service;
+pub use audio_service::{audio_service_runs, restart_audio_service};
 pub use endpoint::{Attempt, Endpoint, Slot, APO_CLSID, RENDER_ROOT};
 pub use registry::{Registry, Value};
 pub use windows_registry::WindowsRegistry;
@@ -43,6 +46,19 @@ pub enum Change {
     /// Already attached exactly like this; nothing was written.
     None,
     Attached,
+}
+
+/// How a device is doing compared to how we want it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Condition {
+    /// In exactly one slot. `proven`: this way was seen working before.
+    Attached { attempt: Attempt, proven: bool },
+    /// Attached, but someone turned effects off for this device in the Windows sound settings.
+    SwitchedOff,
+    /// `known`: we were attached here before and are in no slot now, so something took us out.
+    Missing { known: bool },
+    /// Every way was tried and failed, and the device's effect settings are still the same.
+    Unsupported,
 }
 
 pub struct Attacher<R: Registry> {
@@ -85,6 +101,34 @@ impl<R: Registry> Attacher<R> {
             attempts.sort_by_key(|a| *a != proven);
         }
         attempts
+    }
+
+    pub fn condition(&self, endpoint: &Endpoint) -> Condition {
+        let live = snapshot(&self.reg, &endpoint.id);
+        if self.backup.unsupported.get(&endpoint.id) == Some(&live) {
+            return Condition::Unsupported;
+        }
+        let Some(record) = self.backup.endpoints.get(&endpoint.id) else {
+            return Condition::Missing { known: false };
+        };
+        let ways = self.attempts(endpoint);
+        let mut here = ways.into_iter().filter(|a| endpoint.attached == [a.slot]);
+        let first = here.clone().next();
+        // Without effect chains the manufacturer's effect is always replaced, so no way may match
+        // exactly. The slot alone decides then.
+        let exact = here.find(|a| is_attached_as(&live, *a, &record.original));
+        let Some(attempt) = exact.or(first) else {
+            return Condition::Missing {
+                known: endpoint.attached.is_empty(),
+            };
+        };
+        if effects_switched_off(&live) {
+            return Condition::SwitchedOff;
+        }
+        Condition::Attached {
+            attempt,
+            proven: record.proven == Some(attempt),
+        }
     }
 
     pub fn remember_working(&mut self, id: &str, attempt: Attempt) -> Result<()> {
@@ -189,7 +233,7 @@ impl<R: Registry> Attacher<R> {
             }
             wanted.insert(modes.into(), Some(Value::List(list)));
         }
-        if matches!(get(&wanted, DISABLE_ENHANCEMENTS), Some(Value::Dword(d)) if d != 0) {
+        if effects_switched_off(&wanted) {
             wanted.insert(DISABLE_ENHANCEMENTS.into(), Some(Value::Dword(0)));
         }
         if !had_fx_key {
@@ -198,6 +242,7 @@ impl<R: Registry> Attacher<R> {
 
         // Saved before anything is written, so an interrupted run can still be undone.
         self.backup.endpoints.get_mut(id).unwrap().applied = wanted.clone();
+        self.backup.unsupported.remove(id);
         self.backup.save(&self.reg)?;
         self.reg.create_key(&fx)?;
         self.write(id, &wanted)?;
@@ -232,6 +277,24 @@ impl<R: Registry> Attacher<R> {
         }
         self.backup.endpoints.remove(id);
         self.backup.save(&self.reg)?;
+        Ok(())
+    }
+
+    /// Puts a device back the way it was and stops trying until its effect settings change.
+    pub fn give_up(&mut self, id: &str) -> Result<()> {
+        self.detach(id)?;
+        let left = snapshot(&self.reg, id);
+        self.backup.unsupported.insert(id.to_string(), left);
+        self.backup.save(&self.reg)?;
+        Ok(())
+    }
+
+    /// Makes devices that were given up on worth another try.
+    pub fn forget_failures(&mut self) -> Result<()> {
+        if !self.backup.unsupported.is_empty() {
+            self.backup.unsupported.clear();
+            self.backup.save(&self.reg)?;
+        }
         Ok(())
     }
 
@@ -312,6 +375,13 @@ impl<R: Registry> Attacher<R> {
         self.reg.get_dword(AUDIO_KEY, PROTECTED_AUDIO) == Some(1)
     }
 
+    /// Whether Windows can find this DLL and is allowed to load it.
+    pub fn is_ready(&self, dll: &str) -> bool {
+        self.effects_allowed()
+            && self.dll_path().is_some_and(|p| p.eq_ignore_ascii_case(dll))
+            && self.reg.exists(&apo_key())
+    }
+
     pub fn register(&self, dll: &str) -> Result<()> {
         let text = |s: &str| Value::Str(s.into());
         let class = format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}");
@@ -321,7 +391,7 @@ impl<R: Registry> Attacher<R> {
         self.reg.set(&server, "", &text(dll))?;
         self.reg.set(&server, "ThreadingModel", &text("Both"))?;
 
-        let apo = format!(r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{APO_CLSID}");
+        let apo = apo_key();
         self.reg.create_key(&apo)?;
         self.reg.set(&apo, "FriendlyName", &text("Open Sound Booster System APO"))?;
         self.reg.set(&apo, "Copyright", &text("Open Sound Booster Contributors"))?;
@@ -346,9 +416,7 @@ impl<R: Registry> Attacher<R> {
     pub fn unregister(&self) -> Result<()> {
         self.reg
             .delete_key(&format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}"))?;
-        self.reg.delete_key(&format!(
-            r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{APO_CLSID}"
-        ))?;
+        self.reg.delete_key(&apo_key())?;
         Ok(())
     }
 
@@ -357,6 +425,25 @@ impl<R: Registry> Attacher<R> {
         Backup::erase(&self.reg)?;
         Ok(())
     }
+}
+
+/// Everything that has to stay the way we set it, as paths below `HKEY_LOCAL_MACHINE` and whether
+/// their subkeys matter too. New and reconnected devices show up in the first one.
+pub fn watched_keys() -> [(String, bool); 4] {
+    [
+        (RENDER_ROOT.to_string(), true),
+        (AUDIO_KEY.to_string(), false),
+        (format!(r"SOFTWARE\Classes\CLSID\{APO_CLSID}"), true),
+        (apo_key(), true),
+    ]
+}
+
+fn apo_key() -> String {
+    format!(r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{APO_CLSID}")
+}
+
+fn effects_switched_off(settings: &backup::Snapshot) -> bool {
+    matches!(settings.get(DISABLE_ENHANCEMENTS), Some(Some(Value::Dword(d))) if *d != 0)
 }
 
 /// Whether `live` already has the APO in the requested slot only, and the vendor effect kept or

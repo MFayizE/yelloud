@@ -21,6 +21,7 @@ use winreg::enums::{
 use winreg::types::FromRegValue;
 use winreg::RegKey;
 
+#[derive(Clone, Copy)]
 pub struct WindowsRegistry;
 
 fn hklm() -> RegKey {

@@ -1,13 +1,25 @@
-//! Installs, checks and removes the system-wide effect.
+//! Installs the system-wide effect, keeps it working, and removes it.
 //!
 //! - `install`: registers the APO, attaches it to every playback device, restarts audio and then
-//!   proves on each connected device that Windows really runs it, trying other ways if not.
-//! - `uninstall`: puts every device back the way it was.
+//!   proves on each connected device that Windows really runs it, trying other ways if not. Then
+//!   starts the background service.
+//! - `service`: that background service. Only Windows can start it.
+//! - `uninstall`: removes the service and puts every device back the way it was.
 //! - `test`: silently checks the connected devices. Changes nothing and needs no rights.
 //! - `status`: prints the current state as JSON.
 
+mod audio;
+mod crashes;
+mod keeper;
+mod log;
+mod service;
+mod wait;
+
+use audio::{load_stage, WindowsAudio};
 use clap::{Parser, Subcommand};
-use osb_endpoints::{restart_audio_service, Attacher, Attempt, Endpoint, WindowsRegistry};
+use keeper::{Keeper, Mode};
+use osb_endpoints::helper::{self, DeviceState, HelperStatus};
+use osb_endpoints::{restart_audio_service, Attacher, WindowsRegistry};
 use osb_shm::{OutputId, ShmView, SHM_DIR};
 use osb_win_engine::selftest::{probe, render_device_id, Probe};
 use serde::Serialize;
@@ -19,13 +31,11 @@ use std::time::Duration;
 
 const V1_BACKUP: &str = r"C:\ProgramData\OpenSoundBooster\fx_backup.json";
 const DLL_NAME: &str = "osb_win_apo.dll";
-/// Time devices get to reappear after the audio service restarted.
-const PATIENCE: Duration = Duration::from_secs(8);
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Parser)]
-#[command(name = "osb-apo-setup", about = "Open Sound Booster system effect installer")]
+#[command(name = "osb-helper", about = "Sets up Open Sound Booster in Windows audio")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -40,6 +50,8 @@ enum Cmd {
     Uninstall,
     Test,
     Status,
+    #[command(hide = true)]
+    Service,
 }
 
 fn main() -> ExitCode {
@@ -48,15 +60,27 @@ fn main() -> ExitCode {
         Cmd::Uninstall => uninstall(),
         Cmd::Test => test(),
         Cmd::Status => status().map(|()| true),
+        Cmd::Service => service::run().map(|()| true).map_err(Into::into),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(2),
         Err(e) => {
-            eprintln!("osb-apo-setup: {e}");
+            eprintln!("osb-helper: {}", explain(&*e));
             ExitCode::FAILURE
         }
     }
+}
+
+/// The message together with its causes. Some errors only say in the cause what went wrong.
+fn explain(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(e) = cause {
+        text.push_str(&format!(": {e}"));
+        cause = e.source();
+    }
+    text
 }
 
 fn find_dll(given: Option<PathBuf>) -> Result<PathBuf> {
@@ -85,9 +109,13 @@ fn grant(path: &Path, rights: &[&str]) -> Result<()> {
 
 /// The audio engine runs as LOCAL SERVICE and shares a small state file with the app.
 fn prepare_shared_state(dll: &Path) -> Result<()> {
-    std::fs::create_dir_all(SHM_DIR)?;
-    // LOCAL SERVICE, Users, all app packages
     let dir = Path::new(SHM_DIR);
+    std::fs::create_dir_all(dir)?;
+    // Anyone may create folders in ProgramData. A link there would open up whatever it points to.
+    if dir.symlink_metadata()?.file_type().is_symlink() {
+        return Err(format!("{SHM_DIR} is a link to another folder. Remove it and try again.").into());
+    }
+    // LOCAL SERVICE, Users, all app packages
     grant(dir, &["*S-1-5-19:(OI)(CI)M", "*S-1-5-32-545:(OI)(CI)M", "*S-1-15-2-1:(OI)(CI)M"])?;
     grant(dll, &["*S-1-5-19:RX", "*S-1-5-32-545:RX", "*S-1-15-2-1:RX"])?;
     ShmView::open(true).ok_or("could not create the shared state file")?;
@@ -102,109 +130,54 @@ fn import_v1_backup(attacher: &mut Attacher<WindowsRegistry>) -> Result<()> {
     Ok(())
 }
 
-/// A connected device on its way to a verdict.
-struct Candidate {
-    endpoint: Endpoint,
-    attempts: Vec<Attempt>,
-    current: usize,
-    verdict: Option<Verdict>,
-}
-
-enum Verdict {
-    Works,
-    Untested(String),
-    Unsupported,
-}
-
-fn load_stage() -> u32 {
-    ShmView::open(false)
-        .filter(|v| v.state().is_valid())
-        .map_or(0, |v| v.state().apo_stage.load(Ordering::Relaxed))
-}
-
-fn restart_audio() -> Result<()> {
-    if let Some(view) = ShmView::open(false) {
-        view.state().apo_stage.store(0, Ordering::Relaxed);
-    }
-    Ok(restart_audio_service()?)
-}
-
 /// Returns whether the effect works on at least one connected device, or none is connected.
 fn install(dll: Option<PathBuf>) -> Result<bool> {
     let dll = find_dll(dll)?;
+    service::stop()?;
+
     let mut attacher = Attacher::new(WindowsRegistry);
     let installed_before = attacher.is_registered() || Path::new(SHM_DIR).exists();
-
     prepare_shared_state(&dll)?;
     import_v1_backup(&mut attacher)?;
     attacher.allow_uncertified_effects(installed_before)?;
-    attacher.register(&dll.to_string_lossy())?;
+    let dll = dll.to_string_lossy().into_owned();
+    attacher.register(&dll)?;
 
-    let mut candidates = Vec::new();
-    for endpoint in attacher.endpoints() {
-        let attempts = attacher.attempts(&endpoint);
-        match attacher.attach(&endpoint.id, attempts[0]) {
-            Err(e) => println!("{endpoint}: could not be set up: {e}"),
-            Ok(_) if endpoint.active => candidates.push(Candidate {
-                endpoint,
-                attempts,
-                current: 0,
-                verdict: None,
-            }),
-            Ok(_) => {}
-        }
+    let started = service::unix_now();
+    let report = Keeper::new(WindowsRegistry, WindowsAudio, dll).check(Mode::Now)?;
+    for note in &report.notes {
+        println!("{note}");
+    }
+    if report.blocked {
+        remove(Attacher::new(WindowsRegistry))?;
+        return Err("Windows refused to load the booster. Smart App Control or an antivirus \
+                    program may be blocking it."
+            .into());
+    }
+    let connected = || report.devices.iter().filter(|(endpoint, _)| endpoint.active);
+    for (endpoint, state) in connected() {
+        println!("{endpoint}: {state:?}");
     }
 
-    loop {
-        restart_audio()?;
-        let mut changed = false;
-        for c in candidates.iter_mut().filter(|c| c.verdict.is_none()) {
-            match probe(&render_device_id(&c.endpoint.id), PATIENCE) {
-                Probe::Running => {
-                    attacher.remember_working(&c.endpoint.id, c.attempts[c.current])?;
-                    c.verdict = Some(Verdict::Works);
-                }
-                Probe::CouldNotPlay(why) => c.verdict = Some(Verdict::Untested(why)),
-                Probe::NotRunning => {
-                    c.current += 1;
-                    changed = true;
-                    match c.attempts.get(c.current) {
-                        Some(next) => {
-                            attacher.attach(&c.endpoint.id, *next)?;
-                        }
-                        None => {
-                            attacher.detach(&c.endpoint.id)?;
-                            c.verdict = Some(Verdict::Unsupported);
-                        }
-                    }
-                }
-            }
-        }
-        // Not one device got as far as loading the DLL. Other slots will not change that, and
-        // leaving entries Windows cannot load could also take down the manufacturer's effects.
-        if changed && load_stage() == 0 {
-            remove(attacher)?;
-            return Err("Windows refused to load the booster. Smart App Control or an antivirus \
-                        program may be blocking it."
-                .into());
-        }
-        if !changed {
-            break;
-        }
+    service::status_after(&report, &HelperStatus::default(), started).save(&WindowsRegistry)?;
+    if let Err(e) = service::install() {
+        // Boosting works without it. Only the automatic repair does not.
+        println!("The background helper could not be started: {}", explain(&*e));
     }
-
-    for c in &candidates {
-        match &c.verdict {
-            Some(Verdict::Works) => println!("{}: working", c.endpoint),
-            Some(Verdict::Untested(why)) => println!("{}: set up, not tested: {why}", c.endpoint),
-            _ => println!("{}: cannot be boosted, left unchanged", c.endpoint),
-        }
-    }
-    let usable = |c: &Candidate| !matches!(c.verdict, Some(Verdict::Unsupported));
-    Ok(candidates.is_empty() || candidates.iter().any(usable))
+    let usable = |state: &DeviceState| {
+        !matches!(state, DeviceState::Unsupported | DeviceState::Failed)
+    };
+    Ok(connected().next().is_none() || connected().any(|(_, s)| usable(s)))
 }
 
 fn uninstall() -> Result<bool> {
+    if let Err(e) = service::remove() {
+        // Devices must be put back all the same: the files they point to are about to go.
+        println!("{}", explain(&*e));
+    }
+    if let Some(log) = log::path() {
+        let _ = std::fs::remove_file(log);
+    }
     let mut attacher = Attacher::new(WindowsRegistry);
     import_v1_backup(&mut attacher)?;
     let clean = remove(attacher)?;
@@ -260,6 +233,8 @@ struct Status {
     dll: Option<String>,
     effects_allowed: bool,
     load_stage: u32,
+    helper_running: bool,
+    helper: HelperStatus,
     devices: Vec<Device>,
 }
 
@@ -289,6 +264,8 @@ fn status() -> Result<()> {
         dll: attacher.dll_path(),
         effects_allowed: attacher.effects_allowed(),
         load_stage: load_stage(),
+        helper_running: helper::is_running(),
+        helper: HelperStatus::load(&WindowsRegistry),
     };
     println!("{}", serde_json::to_string_pretty(&status)?);
     Ok(())

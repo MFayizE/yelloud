@@ -117,17 +117,12 @@
         <div class="right-col">
           <section class="card">
             <div class="section-head">
-              <span class="label">SYSTEM-WIDE AUDIO ENGINE (WINDOWS APO)</span>
-              <button class="btn-link" id="btn-repair-apo">Install / Repair APO</button>
+              <span class="label">STATUS</span>
             </div>
 
-            <div class="apo-banner" id="apo-banner">
-              <div>
-                <strong id="apo-title">Checking System APO status...</strong>
-                <p id="apo-desc" class="apo-desc">
-                  Hooks directly into Windows Audio Engine so Chrome, Spotify, VLC, and games are boosted automatically.
-                </p>
-              </div>
+            <div class="apo-banner status-line" id="status-line" role="status">
+              <strong id="status-text">Checking…</strong>
+              <button class="btn btn-secondary hidden" id="btn-fix"></button>
             </div>
 
             <div class="row-controls">

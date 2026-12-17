@@ -11,17 +11,11 @@ interface AudioDeviceInfo {
   channels: number;
 }
 
-interface ApoStatus {
-  com_registered: boolean;
-  protected_dg_disabled: boolean;
-  shm_ready: boolean;
-  hooked_endpoints: number;
-  apo_stage: number;
-  apo_sample_rate: number;
-  apo_channels: number;
-  apo_heartbeat: number;
-  /** Audio is passing through the APO right now. */
-  live: boolean;
+interface StatusLine {
+  ok: boolean;
+  text: string;
+  /** Label of the button that repairs everything now. */
+  fix: string | null;
 }
 
 interface EngineTelemetry {
@@ -42,7 +36,10 @@ interface UiSnapshot {
   bypass: boolean;
   ceiling_dbtp: number;
   active_mode: string;
-  apo_status: ApoStatus;
+  status: StatusLine;
+  sample_rate: number;
+  /** Sound is going through the booster right now. */
+  live: boolean;
   telemetry: EngineTelemetry;
 }
 
@@ -58,10 +55,9 @@ const targetSelect = document.getElementById("target-device") as HTMLSelectEleme
 const ceilingSelect = document.getElementById("ceiling-select") as HTMLSelectElement;
 const btnPreview = document.getElementById("btn-preview")!;
 const btnStop = document.getElementById("btn-stop")!;
-const btnRepairApo = document.getElementById("btn-repair-apo")!;
-const apoBanner = document.getElementById("apo-banner")!;
-const apoTitle = document.getElementById("apo-title")!;
-const apoDesc = document.getElementById("apo-desc")!;
+const statusLine = document.getElementById("status-line")!;
+const statusText = document.getElementById("status-text")!;
+const btnFix = document.getElementById("btn-fix")!;
 const errorMsg = document.getElementById("error-msg")!;
 
 let currentVolume = 100;
@@ -129,36 +125,16 @@ function lufsPct(lufs: number): number {
   return Math.min(100, Math.max(0, ((lufs + 60) / 60) * 100));
 }
 
-function applyApoStatus(apo: ApoStatus) {
-  const ready = apo.com_registered && apo.hooked_endpoints > 0 && apo.shm_ready;
-  // Stage 1-2: Windows loaded the DLL and tried to create the APO, but never got to initialize it.
-  const rejected = ready && !apo.live && (apo.apo_stage === 1 || apo.apo_stage === 2);
-  const ok = ready && !rejected && !currentBypass;
-  apoBanner.classList.toggle("ready", ok);
-  apoBanner.classList.toggle("missing", !ok);
-
-  if (currentBypass) {
-    apoTitle.textContent = "Bypass is ON — Boosting & Mute Paused";
-    apoDesc.textContent = "Click 'Bypass: ON' in the top-right to turn Bypass OFF so 0%–500% controls take effect.";
-  } else if (rejected) {
-    apoTitle.textContent = "System APO Failed to Start";
-    apoDesc.textContent =
-      "Windows could not start the booster, so audio is playing unchanged. Click 'Install / Repair APO' above, then play something again.";
-  } else if (ready && apo.live) {
-    apoTitle.textContent = `System APO Active (${apo.hooked_endpoints} playback device${apo.hooked_endpoints > 1 ? "s" : ""})`;
-    apoDesc.textContent = `Live in Windows Audio Engine @ ${apo.apo_sample_rate} Hz (${apo.apo_channels}ch) — boosting Chrome, Spotify, VLC, and games.`;
-  } else if (ready) {
-    apoTitle.textContent = "System APO Installed — Waiting for Audio";
-    apoDesc.textContent =
-      "Play something and this turns Active. If it stays like this while you hear sound, click 'Install / Repair APO' above.";
-  } else {
-    apoTitle.textContent = "System APO Not Registered Yet";
-    apoDesc.textContent =
-      "Click 'Install / Repair APO' above (requires Administrator approval) or install via the Windows Setup installer to boost Chrome and all apps.";
-  }
+function applyStatus(status: StatusLine) {
+  statusLine.classList.toggle("ready", status.ok);
+  statusLine.classList.toggle("missing", !status.ok);
+  if (statusText.textContent !== status.text) statusText.textContent = status.text;
+  btnFix.classList.toggle("hidden", !status.fix);
+  if (status.fix && btnFix.textContent !== status.fix) btnFix.textContent = status.fix;
 }
 
-function applyTelemetry(t: EngineTelemetry, activeMode: string, apo: ApoStatus) {
+function applyTelemetry(snap: UiSnapshot) {
+  const { telemetry: t, active_mode: activeMode } = snap;
   const barIn = document.getElementById("bar-in-lufs")!;
   const barOut = document.getElementById("bar-out-lufs")!;
   const barPeak = document.getElementById("bar-peak")!;
@@ -179,8 +155,8 @@ function applyTelemetry(t: EngineTelemetry, activeMode: string, apo: ApoStatus) 
   const driftLabel = document.getElementById("drift-readout")!;
   if (activeMode === "system-apo") {
     driftLabel.textContent =
-      apo.live
-        ? `APO Inline | ${apo.apo_sample_rate} Hz`
+      snap.live
+        ? `APO Inline | ${snap.sample_rate} Hz`
         : "APO Inline | no audio";
   } else {
     driftLabel.textContent = "Test tone";
@@ -192,7 +168,7 @@ function applyTelemetry(t: EngineTelemetry, activeMode: string, apo: ApoStatus) 
 
   modeBadge.textContent = activeMode.toUpperCase();
   modeBadge.classList.toggle("running", t.is_running);
-  applyApoStatus(apo);
+  applyStatus(snap.status);
 }
 
 async function syncSnapshot() {
@@ -206,7 +182,7 @@ async function syncSnapshot() {
     b.classList.toggle("active", Number(b.dataset.preset) === snap.preset_id);
   });
 
-  applyTelemetry(snap.telemetry, snap.active_mode, snap.apo_status);
+  applyTelemetry(snap);
 }
 
 async function setupHotkeys() {
@@ -268,11 +244,10 @@ ceilingSelect.addEventListener("change", async () => {
   await invoke("set_ceiling", { ceilingDbtp: Number(ceilingSelect.value) });
 });
 
-btnRepairApo.addEventListener("click", async () => {
+btnFix.addEventListener("click", async () => {
   errorMsg.textContent = "";
   try {
-    await invoke("repair_system_apo");
-    setTimeout(() => void syncSnapshot(), 1500);
+    await invoke("fix_now");
   } catch (err) {
     errorMsg.textContent = String(err);
   }
@@ -312,6 +287,6 @@ void (async () => {
   });
   setInterval(async () => {
     const snap = await invoke<UiSnapshot>("get_snapshot");
-    applyTelemetry(snap.telemetry, snap.active_mode, snap.apo_status);
+    applyTelemetry(snap);
   }, 50);
 })();

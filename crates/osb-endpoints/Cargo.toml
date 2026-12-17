@@ -9,7 +9,12 @@ description = "Attaches the Open Sound Booster APO to Windows playback devices, 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
+windows-service = "0.8"
 winreg = "0.52"
+
+[features]
+# In-memory registry for the tests of crates that build on this one.
+fake = []
 
 [dependencies.windows]
 version = "0.58"
@@ -17,6 +22,5 @@ features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
-    "Win32_System_Services",
     "Win32_System_Threading",
 ]

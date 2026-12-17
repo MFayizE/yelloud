@@ -467,10 +467,15 @@ select {
   margin-bottom: 3px;
 }
 
-.apo-desc {
-  font-size: 0.74rem;
-  color: var(--muted);
-  line-height: 1.35;
+.status-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.status-line strong {
+  margin-bottom: 0;
 }
 
 .advanced-routing {

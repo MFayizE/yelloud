@@ -70,11 +70,18 @@ unsafe fn output_id_from_init(size: u32, data: *const u8) -> Option<OutputId> {
 
 fn apo_log(msg: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(r"C:\ProgramData\OpenSoundBooster\apo.log")
-    {
+    const PATH: &str = r"C:\ProgramData\OpenSoundBooster\apo.log";
+    const MAX_BYTES: u64 = 256 * 1024;
+
+    let full = std::fs::metadata(PATH).is_ok_and(|m| m.len() > MAX_BYTES);
+    let mut how = std::fs::OpenOptions::new();
+    how.create(true);
+    if full {
+        how.write(true).truncate(true);
+    } else {
+        how.append(true);
+    }
+    if let Ok(mut f) = how.open(PATH) {
         let _ = writeln!(f, "{msg}");
     }
 }
@@ -789,7 +796,7 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
 
 #[no_mangle]
 pub extern "system" fn DllRegisterServer() -> HRESULT {
-    // Registration is managed cleanly by `osb-apo-setup.exe` with full backup/restore.
+    // Registration is managed cleanly by `osb-helper.exe` with full backup/restore.
     S_OK
 }
 

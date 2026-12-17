@@ -8,7 +8,7 @@ use crate::registry::{Registry, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const PRODUCT_KEY: &str = r"SOFTWARE\OpenSoundBooster";
+pub(crate) const PRODUCT_KEY: &str = r"SOFTWARE\OpenSoundBooster";
 const BACKUP_VALUE: &str = "Backup";
 
 /// Name shown for the effect when a device had no effect settings at all.
@@ -40,6 +40,10 @@ pub(crate) struct Backup {
     /// `DisableProtectedAudioDG` before we set it.
     pub protected_audio: Option<Original>,
     pub endpoints: BTreeMap<String, EndpointBackup>,
+    /// Devices on which every way of attaching failed, with the effect settings they had then. A
+    /// driver update that changes those makes them worth another try.
+    #[serde(default)]
+    pub unsupported: BTreeMap<String, Snapshot>,
 }
 
 impl Backup {

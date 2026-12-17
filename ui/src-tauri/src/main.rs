@@ -1,14 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod status;
+
 use osb_dsp::presets::Preset;
-use osb_endpoints::{Attacher, Endpoint, WindowsRegistry};
-use osb_shm::{OutputId, ShmView, STAGE_PROCESSING};
+use osb_endpoints::helper::{self, Command, DeviceState, HelperStatus};
+use osb_endpoints::WindowsRegistry;
+use osb_shm::{OutputId, ShmView};
+use osb_win_engine::levels::is_playing;
 use osb_win_engine::{
     default_render_id, list_render_devices, AudioDeviceInfo, EngineTelemetry, PreviewPlayer,
     PreviewSource, SharedEngineState,
 };
 use serde::Serialize;
-use std::path::PathBuf;
+use status::{describe, Facts, StatusLine, MISSED_AFTER};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,32 +48,55 @@ impl HeartbeatWatch {
     }
 }
 
-/// How Windows is configured. Reading it takes far longer than reading meters, and the window asks
-/// for those many times a second.
+/// How often the helper is asked about the same fault.
+const ASK_EVERY: Duration = Duration::from_secs(300);
+
+/// The slow part of the status. The window asks for meters many times a second, but this is read
+/// only once a second.
+#[derive(Default)]
 struct SystemView {
-    read_at: Instant,
-    registered: bool,
-    effects_allowed: bool,
-    endpoints: Vec<Endpoint>,
+    read_at: Option<Instant>,
+    helper: HelperStatus,
+    helper_running: bool,
     default_output: Option<OutputId>,
+    /// Since when sound has been playing without going through the booster.
+    missed_since: Option<Instant>,
+    asked_at: Option<Instant>,
 }
 
 impl SystemView {
-    fn read() -> Self {
-        let attacher = Attacher::new(WindowsRegistry);
-        Self {
-            registered: attacher.is_registered(),
-            effects_allowed: attacher.effects_allowed(),
-            endpoints: attacher.endpoints(),
-            default_output: default_render_id().ok().and_then(|id| OutputId::parse(&id)),
-            read_at: Instant::now(),
+    fn refresh(&mut self, live: bool) {
+        if self.read_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.read_at = Some(Instant::now());
+        self.helper = HelperStatus::load(&WindowsRegistry);
+        self.helper_running = helper::is_running();
+
+        let id = default_render_id().ok();
+        let output = id.as_deref().and_then(OutputId::parse);
+        if live || output != self.default_output || !id.is_some_and(|id| is_playing(&id).unwrap_or(false)) {
+            self.missed_since = None;
+        } else {
+            self.missed_since.get_or_insert_with(Instant::now);
+        }
+        self.default_output = output;
+
+        let expected = matches!(self.device(), None | Some(DeviceState::Works | DeviceState::Prepared));
+        let asked_lately = self.asked_at.is_some_and(|t| t.elapsed() < ASK_EVERY);
+        if self.missed() > MISSED_AFTER && expected && !asked_lately && helper::send(Command::Check).is_ok() {
+            self.asked_at = Some(Instant::now());
         }
     }
 
-    fn refresh(&mut self) {
-        if self.read_at.elapsed() > Duration::from_secs(1) {
-            *self = Self::read();
-        }
+    fn missed(&self) -> Duration {
+        self.missed_since.map_or(Duration::ZERO, |t| t.elapsed())
+    }
+
+    fn device(&self) -> Option<DeviceState> {
+        let output = self.default_output?;
+        let mut devices = self.helper.devices.iter();
+        devices.find(|(id, _)| OutputId::parse(id) == Some(output)).map(|(_, s)| *s)
     }
 }
 
@@ -100,26 +127,15 @@ impl ActiveAudio {
 }
 
 #[derive(Serialize)]
-struct ApoStatus {
-    com_registered: bool,
-    protected_dg_disabled: bool,
-    shm_ready: bool,
-    hooked_endpoints: usize,
-    apo_stage: u32,
-    apo_sample_rate: u32,
-    apo_channels: u32,
-    apo_heartbeat: u64,
-    live: bool,
-}
-
-#[derive(Serialize)]
 struct UiSettingsSnapshot {
     volume_percent: f32,
     preset_id: u32,
     bypass: bool,
     ceiling_dbtp: f32,
     active_mode: String,
-    apo_status: ApoStatus,
+    status: StatusLine,
+    sample_rate: u32,
+    live: bool,
     telemetry: EngineTelemetry,
 }
 
@@ -133,50 +149,14 @@ fn preset_from_id(id: u32) -> Preset {
     }
 }
 
-fn read_apo_status(
-    shm_guard: &mut Option<ShmView>,
-    system: &SystemView,
-    watch: &mut HeartbeatWatch,
-) -> ApoStatus {
-    if shm_guard.is_none() {
-        *shm_guard = ShmView::open(false);
-    }
-    let attached = |e: &&Endpoint| e.active && !e.attached.is_empty();
-    let mut status = ApoStatus {
-        com_registered: system.registered,
-        protected_dg_disabled: system.effects_allowed,
-        shm_ready: false,
-        hooked_endpoints: system.endpoints.iter().filter(attached).count(),
-        apo_stage: 0,
-        apo_sample_rate: 0,
-        apo_channels: 0,
-        apo_heartbeat: 0,
-        live: false,
+/// Whether sound is going through the booster on this device right now.
+fn is_live(shm: &Option<ShmView>, output: Option<OutputId>, watch: &mut HeartbeatWatch) -> bool {
+    let state = shm.as_ref().map(ShmView::state).filter(|s| s.is_valid());
+    let (Some(state), Some(id)) = (state, output) else {
+        return false;
     };
-    let Some(s) = shm_guard.as_ref().map(ShmView::state).filter(|s| s.is_valid()) else {
-        return status;
-    };
-    status.shm_ready = true;
-    status.apo_stage = s.apo_stage.load(Ordering::Relaxed);
-
-    let Some(id) = system.default_output else {
-        return status;
-    };
-    let heartbeat = match s.output(id) {
-        Some(output) => {
-            // Stages 1 and 2 mean that the most recent attempt to load the APO went wrong.
-            if !(1..=2).contains(&status.apo_stage) {
-                status.apo_stage = output.stage.load(Ordering::Relaxed);
-            }
-            status.apo_sample_rate = output.sample_rate.load(Ordering::Relaxed);
-            status.apo_channels = output.channels.load(Ordering::Relaxed);
-            output.heartbeat.load(Ordering::Relaxed)
-        }
-        None => 0,
-    };
-    status.apo_heartbeat = heartbeat;
-    status.live = watch.observe(id, heartbeat);
-    status
+    let beats = state.output(id).map_or(0, |o| o.heartbeat.load(Ordering::Relaxed));
+    watch.observe(id, beats)
 }
 
 fn sync_params_to_shm(state: &AppState) {
@@ -208,22 +188,32 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
     let mut telemetry = state.engine.telemetry();
 
     let mut shm_guard = state.shm.lock().unwrap_or_else(|e| e.into_inner());
+    if shm_guard.is_none() {
+        *shm_guard = ShmView::open(false);
+    }
     let mut watch = state.heartbeat.lock().unwrap_or_else(|e| e.into_inner());
     let mut system = state.system.lock().unwrap_or_else(|e| e.into_inner());
-    system.refresh();
-    let apo_status = read_apo_status(&mut shm_guard, &system, &mut watch);
+    let live = is_live(&shm_guard, system.default_output, &mut watch);
+    system.refresh(live);
 
-    let installed = apo_status.com_registered
-        && apo_status.hooked_endpoints > 0
-        && apo_status.shm_ready;
-    let apo_active = installed && apo_status.apo_stage == STAGE_PROCESSING;
-    state.engine.set_system_apo_active(apo_active);
+    let status = describe(&Facts {
+        bypass: params.bypass,
+        live,
+        missed: system.missed(),
+        helper_running: system.helper_running,
+        helper: &system.helper,
+        device: system.device(),
+        any_output: system.default_output.is_some(),
+    });
+    let boosted = live || system.device() == Some(DeviceState::Works);
+    state.engine.set_system_apo_active(boosted);
+    let mut sample_rate = 0;
 
-    if installed && (active_mode == "idle" || (active_mode == "preview" && apo_active)) {
+    if boosted {
         if active_mode == "idle" {
             active_mode = "system-apo".to_string();
         }
-        if !apo_status.live {
+        if !live {
             // Whatever is in shared memory is left over from earlier playback.
             telemetry.input_momentary_lufs = -70.0;
             telemetry.output_momentary_lufs = -70.0;
@@ -248,6 +238,7 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
             telemetry.agc_gain_db = f32::from_bits(s.agc_gain_db_bits.load(Ordering::Relaxed));
             telemetry.limiter_gr_db =
                 f32::from_bits(s.limiter_gr_db_bits.load(Ordering::Relaxed));
+            sample_rate = s.sample_rate.load(Ordering::Relaxed);
             telemetry.is_running = true;
             telemetry.is_idle_silence = false;
         }
@@ -259,7 +250,9 @@ fn get_snapshot(state: State<'_, AppState>) -> UiSettingsSnapshot {
         bypass: params.bypass,
         ceiling_dbtp: params.ceiling_dbtp,
         active_mode,
-        apo_status,
+        status,
+        sample_rate,
+        live,
         telemetry,
     }
 }
@@ -295,32 +288,20 @@ fn set_ceiling(ceiling_dbtp: f32, state: State<'_, AppState>) {
     sync_params_to_shm(&state);
 }
 
+/// Repairs everything now. The helper does it without asking anyone for permission. Only if it is
+/// gone does setup have to run again, which needs an administrator.
 #[tauri::command]
-fn repair_system_apo() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe_dir = exe.parent().ok_or("Missing executable directory")?;
-    let candidates: [PathBuf; 2] = [
-        exe_dir.join("osb-apo-setup.exe"),
-        exe_dir
-            .parent()
-            .and_then(|p| p.parent())
-            .map(|p| p.join("release").join("osb-apo-setup.exe"))
-            .unwrap_or_else(|| exe_dir.join("osb-apo-setup.exe")),
-    ];
-    let setup_exe = candidates
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| "osb-apo-setup.exe not found next to application".to_string())?;
-
-    let dll_candidate = setup_exe
-        .parent()
-        .unwrap_or(exe_dir)
-        .join("osb_win_apo.dll");
-    let args = if dll_candidate.exists() {
-        format!("install --dll-path \"{}\"", dll_candidate.display())
-    } else {
-        "install".to_string()
-    };
+fn fix_now() -> Result<(), String> {
+    if helper::is_running() {
+        return helper::send(Command::Repair).map_err(|e| e.to_string());
+    }
+    let setup_exe = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("osb-helper.exe");
+    if !setup_exe.exists() {
+        return Err("Part of Open Sound Booster is missing. Please install it again.".into());
+    }
+    let args = "install";
 
     let exe_wide: Vec<u16> = setup_exe
         .to_string_lossy()
@@ -340,7 +321,7 @@ fn repair_system_apo() -> Result<(), String> {
         )
     };
     if (h.0 as isize) <= 32 {
-        return Err("UAC elevation was cancelled or failed.".into());
+        return Err("This needs an administrator's permission.".into());
     }
     Ok(())
 }
@@ -393,7 +374,7 @@ fn main() {
         .manage(AppState {
             engine: Arc::clone(&shared_engine),
             shm: Mutex::new(shm_view),
-            system: Mutex::new(SystemView::read()),
+            system: Mutex::default(),
             heartbeat: Mutex::new(HeartbeatWatch::default()),
             active_audio: Mutex::new(ActiveAudio::None),
         })
@@ -404,7 +385,7 @@ fn main() {
             set_preset,
             set_bypass,
             set_ceiling,
-            repair_system_apo,
+            fix_now,
             start_preview,
             stop_audio,
         ])

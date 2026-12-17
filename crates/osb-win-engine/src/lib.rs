@@ -2,6 +2,7 @@
 
 pub mod device;
 mod format;
+pub mod levels;
 pub mod preview;
 pub mod selftest;
 pub mod shared;
