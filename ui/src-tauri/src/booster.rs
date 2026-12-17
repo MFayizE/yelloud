@@ -4,12 +4,11 @@ use crate::hearing::{self, Hearing};
 use crate::scale::shifted;
 use crate::settings::{Band, DeviceSettings, Preferences, Store};
 use crate::status::{describe, Facts, StatusLine, MISSED_AFTER};
-use osb_dsp::BoosterParams;
-use osb_endpoints::helper::{self, Command, DeviceState, HelperStatus};
-use osb_endpoints::{Attacher, WindowsRegistry};
-use osb_shm::{OsbShmState, OutputId, ShmView};
-use osb_win_engine::default_render_id;
-use osb_win_engine::levels::{is_playing, volume_db};
+use yelloud_endpoints::helper::{self, Command, DeviceState, HelperStatus};
+use yelloud_endpoints::{Attacher, WindowsRegistry};
+use yelloud_shm::{ShmState, OutputId, ShmView};
+use yelloud_engine::default_render_id;
+use yelloud_engine::levels::{is_playing, volume_db};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -159,33 +158,16 @@ impl Booster {
         }
     }
 
-    fn shared(&self) -> Option<&OsbShmState> {
+    fn shared(&self) -> Option<&ShmState> {
         self.shm.as_ref().map(ShmView::state).filter(|s| s.is_valid())
     }
 
     /// Hands the settings of every known device to the audio engine.
     fn connect(&mut self) {
         self.shm = ShmView::open(false).filter(|v| v.state().is_valid());
-        let Some(shared) = self.shared() else {
-            return;
-        };
-        let outputs = known_outputs();
-        let old = shared.old_settings();
-        if self.store.is_new && old != BoosterParams::default() {
-            // The version before this one had one setting for all devices. Nothing may change
-            // just because of the update.
-            for output in &outputs {
-                let settings = DeviceSettings {
-                    name: output.name.clone(),
-                    volume: old.volume_percent,
-                    sound: old.preset.into(),
-                    ..Default::default()
-                };
-                self.store.set(&output.key, settings);
-            }
+        if self.shared().is_some() {
+            known_outputs().iter().for_each(|output| self.hand_over(output));
         }
-        self.store.is_new = false;
-        outputs.iter().for_each(|output| self.hand_over(output));
     }
 
     fn hand_over(&self, output: &Output) {

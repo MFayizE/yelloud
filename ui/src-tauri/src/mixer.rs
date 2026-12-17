@@ -7,8 +7,8 @@
 use crate::scale::strength;
 use crate::view::{self, State};
 use crate::{panes, programs};
-use osb_win_engine::device::ComGuard;
-use osb_win_engine::sessions::Sessions;
+use yelloud_engine::device::ComGuard;
+use yelloud_engine::sessions::Sessions;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -269,7 +269,7 @@ impl Desk {
         Some(apps)
     }
 
-    fn adjust(&mut self, session: &osb_win_engine::sessions::Session, factor: f32) {
+    fn adjust(&mut self, session: &yelloud_engine::sessions::Session, factor: f32) {
         let Ok(now) = session.volume() else { return };
         let last = self.last.get(&session.key).copied();
         let step = next_step(now, last, self.ledger.get(&session.key), factor);
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn the_record_survives_a_restart() {
-        let path = std::env::temp_dir().join(format!("osb-ledger-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("yelloud-ledger-{}.json", std::process::id()));
         let mut ledger = Ledger::open(path.clone());
         ledger.set("chrome", Some(0.7)).unwrap();
         assert_eq!(Ledger::open(path.clone()).get("chrome"), Some(0.7));

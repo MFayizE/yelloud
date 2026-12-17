@@ -1,21 +1,23 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/osb-dsp",
-    "crates/osb-dsp-ffi",
-    "crates/osb-shm",
-    "crates/osb-endpoints",
-    "crates/osb-win-apo",
-    "crates/osb-helper",
-    "crates/osb-win-engine",
-    "crates/osb-cli",
+    "crates/yelloud-dsp",
+    "crates/yelloud-dsp-ffi",
+    "crates/yelloud-shm",
+    "crates/yelloud-endpoints",
+    "crates/yelloud-apo",
+    "crates/yelloud-helper",
+    "crates/yelloud-engine",
+    "crates/yelloud-cli",
     "ui/src-tauri",
 ]
 
 [workspace.package]
-version = "0.6.0"
+version = "1.0.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-or-later"
+authors = ["Mohamed Fayis Elayodath"]
+repository = "https://github.com/MFayizE/yelloud"
 
 [profile.release]
 opt-level = 3
@@ -24,5 +26,5 @@ codegen-units = 1
 panic = "abort"
 
 # The sound tests measure many seconds of audio, which takes minutes without optimization.
-[profile.dev.package.osb-dsp]
+[profile.dev.package.yelloud-dsp]
 opt-level = 2

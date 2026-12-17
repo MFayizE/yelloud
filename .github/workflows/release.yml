@@ -1,0 +1,87 @@
+# Builds, signs and publishes a version. To release one, describe it in CHANGELOG.md, set it in
+# Cargo.toml, and push a tag such as v1.0.1.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup target add ${{ matrix.target }}
+
+      - name: The tag and the app agree on the version
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+      - run: npm ci
+        working-directory: ui
+
+      - name: Installer
+        working-directory: ui
+        run: npx tauri build --target ${{ matrix.target }} --bundles nsis --config src-tauri/tauri.release.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Test
+        if: matrix.arch == 'x64'
+        run: cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Every file runs on a clean Windows
+        run: |
+          python scripts/check_imports.py ${{ matrix.arch }} \
+            ui/src-tauri/native/yelloud_apo.dll \
+            ui/src-tauri/native/yelloud-helper.exe \
+            target/${{ matrix.target }}/release/yelloud.exe
+
+      # The same name every time, so that links to the latest version keep working.
+      - name: Collect
+        run: |
+          mkdir release
+          mv target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe release/Yelloud-Setup-${{ matrix.arch }}.exe
+          mv target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe.sig release/Yelloud-Setup-${{ matrix.arch }}.exe.sig
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch }}
+          path: release
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - run: node scripts/release.mjs "${GITHUB_REF_NAME#v}" release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.exe release/latest.json \
+            --title "Yelloud ${GITHUB_REF_NAME#v}" --notes-file notes.md

@@ -1,0 +1,25 @@
+[package]
+name = "yelloud-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Windows playback devices: which one is in use, whether it plays, and the APO self-test"
+
+[dependencies]
+yelloud-shm = { path = "../yelloud-shm" }
+thiserror = "2.0"
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "implement",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+]
+
+[dependencies.windows-core]
+version = "0.58"

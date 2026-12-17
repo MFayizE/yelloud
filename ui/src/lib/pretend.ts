@@ -9,6 +9,9 @@ export function pretendBackend(): Backend {
     { id: 3, name: "JBL Live 770NC (passive)", by: "Filk", form: "over-ear" },
     { id: 4, name: "JBL Live 700BT", by: "Rtings", form: "over-ear" },
     { id: 5, name: "Sony WH-1000XM5", by: "Oratory1990", form: "over-ear" },
+    { id: 8, name: "Sony WH-1000XM4", by: "Oratory1990", form: "over-ear" },
+    { id: 9, name: "Sony WF-1000XM5", by: "Rtings", form: "in-ear" },
+    { id: 10, name: "Sony WH-CH720N", by: "Rtings", form: "over-ear" },
     { id: 6, name: "Apple AirPods Pro 2", by: "Crinacle", form: "in-ear" },
     { id: 7, name: "Sennheiser HD 600", by: "Oratory1990", form: "over-ear" },
   ];
@@ -37,7 +40,7 @@ export function pretendBackend(): Backend {
           { id: "system sounds", name: "Windows sounds", level, own: false, playing: false },
         ],
     tuning: q.has("tuned") ? { name: "JBL Live 770NC (ANC on)", by: "Filk" } : null,
-    guess: q.has("guess") ? found[0] : null,
+    guess: q.has("guess") ? (found.find((h) => h.name.toLowerCase().includes(q.get("guess")!)) ?? null) : null,
     equalizer: {
       on: q.has("eq"),
       bands: bandsThrough(q.has("eq") ? [7, 5.5, 3, 0, -2, -1.5, 0, 2.5, 4, 3] : Array(10).fill(0)),
@@ -51,7 +54,16 @@ export function pretendBackend(): Backend {
       eased_db: Number(q.get("eased") ?? 0),
     },
     theme: (q.get("theme") ?? "system") as Theme,
-    version: "0.6.0",
+    find_updates: true,
+    update: {
+      version: q.get("update"),
+      step: (q.get("step") ?? "ready") as View["update"]["step"],
+      percent: Number(q.get("percent") ?? 0),
+      later: false,
+      look: (q.get("look") ?? "done") as View["update"]["look"],
+      is_new: q.has("new"),
+    },
+    version: "1.0.0",
   };
   let react = (_: View) => {};
   const change = (with_: Partial<View>) => {
@@ -94,6 +106,8 @@ export function pretendBackend(): Backend {
     set_protect: (a) => change({ hearing: { ...view.hearing, protect: a.on } }),
     set_autostart: (a) => change({ autostart: a.on }),
     set_shortcuts: (a) => change({ shortcuts: a.on }),
+    set_find_updates: (a) => change({ find_updates: a.on }),
+    update_later: () => change({ update: { ...view.update, later: true, is_new: false } }),
     set_theme: (a) => change({ theme: a.theme }),
     solve: () => change({ paused: false, status: { ok: true, text: "Active", fix: null } }),
     hint_seen: () => change({ show_hint: false }),

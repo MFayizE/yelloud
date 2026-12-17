@@ -13,6 +13,7 @@ mod settings;
 mod shortcuts;
 mod status;
 mod tray;
+mod updates;
 mod view;
 mod wheel;
 
@@ -28,6 +29,7 @@ fn keep_in_touch(app: AppHandle) {
         view::booster(&app).tick(seen);
         view::show(&app);
         panes::tidy_up(&app);
+        updates::tick(&app);
         std::thread::sleep(Duration::from_secs(1));
     }
 }
@@ -37,6 +39,7 @@ fn main() {
         // Has to come first. A second copy would fight this one over the volume.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| panes::open_main(app)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             view::get_view,
             view::drawn,
@@ -60,23 +63,34 @@ fn main() {
             view::open_window,
             view::fit_popup,
             view::solve,
+            updates::find_update,
+            updates::install_update,
+            updates::update_later,
+            updates::set_find_updates,
+            updates::show_news,
         ])
         .setup(|app| {
-            let folder = app.path().data_dir()?.join("OpenSoundBooster");
+            let folder = app.path().data_dir()?.join("Yelloud");
             std::fs::create_dir_all(&folder)?;
             let mut booster = Booster::open(folder.clone());
             booster.tick(Observation::make());
             let preferences = booster.preferences().clone();
+            let version = app.package_info().version.to_string();
+            let was_updated = !preferences.version.is_empty() && preferences.version != version;
+            booster.change_preferences(|p| p.version = version);
             app.manage(view::State::new(booster));
 
             let app = app.handle();
             app.manage(panes::Popup::default());
+            app.manage(updates::Updates::default());
+            updates::start(app, was_updated);
             panes::use_theme(app, preferences.theme);
             tray::build(app)?;
             shortcuts::set(app, preferences.shortcuts);
             mixer::start(app, folder.join("mixer.json"));
             view::show(app);
-            if !std::env::args().any(|a| a == autostart::IN_BACKGROUND) {
+            // After an update the window comes back even then, to say that it is done.
+            if was_updated || !std::env::args().any(|a| a == autostart::IN_BACKGROUND) {
                 panes::open_main(app);
             }
             let app = app.clone();

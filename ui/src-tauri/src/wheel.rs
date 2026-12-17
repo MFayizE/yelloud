@@ -45,7 +45,7 @@ fn run() {
         let class = WNDCLASSW {
             lpfnWndProc: Some(on_message),
             hInstance: GetModuleHandleW(std::ptr::null()),
-            lpszClassName: w!("OpenSoundBoosterWheel"),
+            lpszClassName: w!("YelloudWheel"),
             ..std::mem::zeroed()
         };
         RegisterClassW(&class);

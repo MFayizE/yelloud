@@ -1,6 +1,6 @@
 //! The one line that tells the user how the booster is doing, and the one thing they can do.
 
-use osb_endpoints::helper::{Activity, DeviceState, HelperStatus, Stopped};
+use yelloud_endpoints::helper::{Activity, DeviceState, HelperStatus, Stopped};
 use serde::Serialize;
 use std::time::Duration;
 

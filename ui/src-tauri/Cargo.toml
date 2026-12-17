@@ -1,23 +1,28 @@
 [package]
-name = "open-sound-booster-app"
-version = "0.6.0"
-edition = "2021"
-license = "MIT OR Apache-2.0"
+name = "yelloud"
+description = "Turn Windows up past 100%"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-osb-dsp = { path = "../../crates/osb-dsp" }
-osb-endpoints = { path = "../../crates/osb-endpoints" }
-osb-shm = { path = "../../crates/osb-shm" }
-osb-win-engine = { path = "../../crates/osb-win-engine" }
+yelloud-dsp = { path = "../../crates/yelloud-dsp" }
+yelloud-endpoints = { path = "../../crates/yelloud-endpoints" }
+yelloud-shm = { path = "../../crates/yelloud-shm" }
+yelloud-engine = { path = "../../crates/yelloud-engine" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 winreg = "0.52"
+# Windows brings its own encryption, so none has to be packed.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }
 
 [dependencies.windows-sys]
 version = "0.61"

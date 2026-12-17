@@ -30,7 +30,7 @@ pub fn of(process_id: u32) -> Option<Program> {
     let path = path_of(process_id)?;
     let file = Path::new(&path);
     let id = file.file_name()?.to_string_lossy().to_lowercase();
-    if id == "osb-helper.exe" {
+    if id == "yelloud-helper.exe" {
         return None;
     }
     let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());

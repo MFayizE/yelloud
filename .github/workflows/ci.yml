@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
 
 permissions:
@@ -41,6 +42,7 @@ jobs:
         working-directory: ui
 
       - run: node scripts/build-native.mjs ${{ matrix.target }}
+      - run: node scripts/credits.mjs
 
       # The runner is x64, so ARM64 programs can be built here but not run.
       - name: Test
@@ -55,9 +57,9 @@ jobs:
         shell: bash
         run: |
           python scripts/check_imports.py ${{ matrix.arch }} \
-            ui/src-tauri/native/osb_win_apo.dll \
-            ui/src-tauri/native/osb-helper.exe \
-            target/${{ matrix.target }}/release/open-sound-booster-app.exe
+            ui/src-tauri/native/yelloud_apo.dll \
+            ui/src-tauri/native/yelloud-helper.exe \
+            target/${{ matrix.target }}/release/yelloud.exe
 
       - uses: actions/upload-artifact@v4
         with:

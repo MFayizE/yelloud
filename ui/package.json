@@ -1,7 +1,6 @@
 {
-  "name": "open-sound-booster-ui",
+  "name": "yelloud",
   "private": true,
-  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

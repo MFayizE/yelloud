@@ -7,6 +7,7 @@
   import Level from "./Level.svelte";
   import BrandMark from "./lib/BrandMark.svelte";
   import Problem from "./lib/Problem.svelte";
+  import Update from "./lib/Update.svelte";
   import Settings from "./Settings.svelte";
   import Tone from "./Tone.svelte";
 
@@ -104,6 +105,7 @@
   <main class="cb-body" bind:this={body} inert={sheet !== null}>
     <div class="cb-body-inner">
       <Problem />
+      <Update />
       {#if page === "Level"}
         <Level />
       {:else if page === "Apps"}

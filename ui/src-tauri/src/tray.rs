@@ -2,7 +2,7 @@
 
 use crate::icon::{self, Look};
 use crate::view::{change, nudge, pause, reset, toggle_mute, View};
-use crate::{panes, wheel};
+use crate::{panes, updates, wheel};
 use std::sync::Mutex;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -20,6 +20,9 @@ const MODES: [(&str, &str); 5] = [
 ];
 
 struct Tray {
+    menu: Menu<Wry>,
+    /// Only in the menu while there is one.
+    update: MenuItem<Wry>,
     modes: Vec<CheckMenuItem<Wry>>,
     mute: CheckMenuItem<Wry>,
     night: CheckMenuItem<Wry>,
@@ -41,34 +44,31 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         tone.append(&mode)?;
         modes.push(mode);
     }
-    let tray = Tray {
-        modes,
-        mute: check("mute", "Mute")?,
-        night: check("night", "Night mode")?,
-        pause: check("pause", "Pause")?,
-        shown: Mutex::new(None),
-    };
+    let (mute, night) = (check("mute", "Mute")?, check("night", "Night mode")?);
+    let (pausing, update) = (check("pause", "Pause")?, item("update", "Update")?);
     let menu = Menu::with_items(
         app,
         &[
             &item("open", "Open")?,
             &line()?,
             &item("reset", "Back to 100%")?,
-            &tray.mute,
-            &tray.night,
+            &mute,
+            &night,
             &tone,
-            &tray.pause,
+            &pausing,
             &line()?,
             &item("quit", "Quit")?,
         ],
     )?;
-    app.manage(tray);
+    let shown = Mutex::new(None);
+    app.manage(Tray { menu: menu.clone(), update, modes, mute, night, pause: pausing, shown });
 
     TrayIconBuilder::with_id(ID)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => panes::open_main(app),
+            "update" => updates::install_in_sight(app),
             "reset" => reset(app),
             "mute" => toggle_mute(app),
             "night" => change(app, |s| s.night = !s.night),
@@ -130,6 +130,14 @@ pub fn show(app: &AppHandle, view: &View) {
         }
         shown.replace(now)
     };
+    let offered = before.as_ref().and_then(|(_, old)| old.update.version.as_ref());
+    if offered != view.update.version.as_ref() {
+        let _ = state.menu.remove(&state.update);
+        if let Some(version) = &view.update.version {
+            let _ = state.update.set_text(format!("Update to {version}"));
+            let _ = state.menu.insert(&state.update, 1);
+        }
+    }
     if before.is_none_or(|(old, _)| icon::draw(old) != icon::draw(look)) {
         let _ = tray.set_icon(Some(Image::new_owned(icon::draw(look), look.size, look.size)));
     }
@@ -139,9 +147,14 @@ pub fn show(app: &AppHandle, view: &View) {
         View { muted: true, .. } => "Muted".to_string(),
         _ => format!("{}%", view.level),
     };
+    let update = match &view.update.version {
+        Some(version) => format!(" · {version} is here"),
+        None => String::new(),
+    };
     // Windows cuts tooltips off after 127 characters.
     let tooltip = format!("Yelloud · {reading} · {}", view.device);
-    let tooltip: String = tooltip.chars().take(120).collect();
+    let room = 120 - update.chars().count().min(60);
+    let tooltip: String = tooltip.chars().take(room).chain(update.chars()).collect();
     let _ = tray.set_tooltip(Some(tooltip));
 
     let _ = state.mute.set_checked(view.muted);

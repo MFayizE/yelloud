@@ -1,12 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Yelloud",
-  "version": "0.6.0",
   "identifier": "app.yelloud.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build && node ../scripts/build-native.mjs",
+    "beforeBuildCommand": "npm run build && node ../scripts/build-native.mjs && node ../scripts/credits.mjs",
     "frontendDist": "../dist"
   },
   "app": {
@@ -20,9 +19,16 @@
     "targets": [
       "nsis"
     ],
+    "publisher": "Mohamed Fayis Elayodath",
+    "copyright": "© 2026 Mohamed Fayis Elayodath. GPL-3.0-or-later.",
+    "homepage": "https://github.com/MFayizE/yelloud",
+    "license": "GPL-3.0-or-later",
+    "shortDescription": "Turn Windows up past 100%",
     "resources": {
-      "native/osb_win_apo.dll": "osb_win_apo.dll",
-      "native/osb-helper.exe": "osb-helper.exe",
+      "native/yelloud_apo.dll": "yelloud_apo.dll",
+      "native/yelloud-helper.exe": "yelloud-helper.exe",
+      "../../LICENSE": "licenses/LICENSE.txt",
+      "licenses/Libraries.txt": "licenses/Libraries.txt",
       "licenses/Manrope-OFL.txt": "licenses/Manrope-OFL.txt",
       "licenses/JetBrainsMono-OFL.txt": "licenses/JetBrainsMono-OFL.txt",
       "licenses/AutoEq-MIT.txt": "licenses/AutoEq-MIT.txt"
@@ -42,6 +48,18 @@
         "uninstallerHeaderImage": "windows/installer-header.bmp",
         "sidebarImage": "windows/installer-sidebar.bmp",
         "installerHooks": "./windows/hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENFOEI3NUI2MkMxNTMzRDIKUldUU014VXN0bldMenNpSms4UDh6ZzhkbjNuM210TDBEZlBvQmxaSkJDelFqcnhmVTRCV1JDM3IK",
+      "endpoints": [
+        "https://github.com/MFayizE/yelloud/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

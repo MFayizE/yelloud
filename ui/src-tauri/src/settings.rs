@@ -1,8 +1,8 @@
 //! What the user chose for each playback device, kept in a file they can read and copy.
 
-use osb_dsp::equalizer::{EqBand, EqKind, EQ_BANDS};
-use osb_dsp::presets::Preset;
-use osb_dsp::BoosterParams;
+use yelloud_dsp::equalizer::{EqBand, EqKind, EQ_BANDS};
+use yelloud_dsp::presets::Preset;
+use yelloud_dsp::BoosterParams;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -168,6 +168,9 @@ pub struct Preferences {
     /// Turn down headphones after a week's worth of loud sound.
     pub protect_hearing: bool,
     pub theme: Appearance,
+    pub find_updates: bool,
+    /// The version that ran here the last time.
+    pub version: String,
 }
 
 impl Default for Preferences {
@@ -177,6 +180,8 @@ impl Default for Preferences {
             hint_seen: false,
             protect_hearing: false,
             theme: Appearance::default(),
+            find_updates: true,
+            version: String::new(),
         }
     }
 }
@@ -198,7 +203,6 @@ pub struct Store {
     path: PathBuf,
     contents: Contents,
     unsaved: bool,
-    pub is_new: bool,
 }
 
 impl Store {
@@ -214,7 +218,6 @@ impl Store {
             path,
             contents: contents.unwrap_or_default(),
             unsaved: false,
-            is_new,
         }
     }
 
@@ -299,7 +302,7 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("osb-{name}-{}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("yelloud-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             Self(path)
         }
@@ -337,12 +340,10 @@ mod tests {
     fn settings_come_back_after_a_restart() {
         let folder = Folder::new("restart");
         let mut store = folder.store();
-        assert!(store.is_new);
         store.set(A, loud("Speakers", 5));
         store.save().unwrap();
 
         let store = folder.store();
-        assert!(!store.is_new);
         assert_eq!(store.get(A, "Speakers"), loud("Speakers", 5));
         assert_eq!(store.get(B, "Headphones").volume, 100.0, "devices do not share settings");
     }
@@ -363,7 +364,6 @@ mod tests {
         std::fs::create_dir_all(&folder.0).unwrap();
         std::fs::write(folder.0.join("settings.json"), "{ not json").unwrap();
         let mut store = folder.store();
-        assert!(!store.is_new);
         assert_eq!(store.get(A, "Speakers").volume, 100.0);
         store.set(A, loud("Speakers", 1));
         store.save().unwrap();

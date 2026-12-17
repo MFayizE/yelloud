@@ -65,6 +65,19 @@ export interface View {
     eased_db: number;
   };
   theme: Theme;
+  /** Look for new versions once a day. */
+  find_updates: boolean;
+  update: {
+    /** The new version, if there is one. */
+    version: string | null;
+    step: "ready" | "loading" | "starting" | "lost" | "refused";
+    percent: number;
+    /** Not now. */
+    later: boolean;
+    look: "never" | "busy" | "done" | "failed";
+    /** This version runs for the first time, after an update. */
+    is_new: boolean;
+  };
   version: string;
 }
 
@@ -87,6 +100,11 @@ interface Commands {
   set_autostart: [{ on: boolean }, void];
   set_shortcuts: [{ on: boolean }, void];
   set_theme: [{ theme: Theme }, void];
+  set_find_updates: [{ on: boolean }, void];
+  find_update: [void, void];
+  install_update: [void, void];
+  update_later: [void, void];
+  show_news: [void, void];
   solve: [void, void];
   hint_seen: [void, void];
   open_window: [void, void];

@@ -18,6 +18,7 @@
   import BrandMark from "./lib/BrandMark.svelte";
   import LiquidSlider from "./lib/LiquidSlider.svelte";
   import Problem from "./lib/Problem.svelte";
+  import Update from "./lib/Update.svelte";
 
   const playing = $derived(app.apps.filter((a) => a.playing || a.own).slice(0, 3));
   const level = $derived(heard());
@@ -101,6 +102,7 @@
   {/if}
 
   <Problem />
+  <Update />
   {#if app.paused}
     <button type="button" class="cb-chip-btn is-bypass" onclick={() => setPaused(false)}>Resume Boost</button>
   {/if}

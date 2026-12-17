@@ -9,7 +9,7 @@ A partial clone is enough, and by far the quickest way:
 
 Files are read from git itself, because some of their names are too long for Windows.
 
-Layout of the result, little endian: "OSBH", count of sources (u8), sources, count of headphones
+Layout of the result, little endian: "YLDH", count of sources (u8), sources, count of headphones
 (u32), headphones. Texts have their length in front (u8). A headphone is: name, source (u8),
 form (u8), preamp in -0.1 dB (u8), then ten times frequency in Hz (u16), gain in 0.1 dB (i16) and
 Q in 0.01 (u16, the two highest bits being the shape).
@@ -71,7 +71,7 @@ def main():
     sources = [s for s in TRUSTED if s in names] + sorted(names - set(TRUSTED), key=str.lower)
     found.sort(key=lambda h: (h[0].lower(), sources.index(h[1]), h[2]))
 
-    out = bytearray(b"OSBH") + bytes([len(sources)])
+    out = bytearray(b"YLDH") + bytes([len(sources)])
     for source in sources:
         out += text(source)
     out += struct.pack("<I", len(found))

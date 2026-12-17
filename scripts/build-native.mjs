@@ -12,14 +12,14 @@ const host = /^host: (.+)$/m.exec(execFileSync("rustc", ["-vV"], { encoding: "ut
 const target = process.env.TAURI_ENV_TARGET_TRIPLE || process.argv[2] || host;
 const cross = target !== host;
 
-const args = ["build", "--release", "-p", "osb-win-apo", "-p", "osb-helper"];
+const args = ["build", "--release", "-p", "yelloud-apo", "-p", "yelloud-helper"];
 if (cross) args.push("--target", target);
 execFileSync("cargo", args, { cwd: root, stdio: "inherit" });
 
 const built = join(root, "target", ...(cross ? [target] : []), "release");
 const staged = join(root, "ui", "src-tauri", "native");
 mkdirSync(staged, { recursive: true });
-for (const file of ["osb_win_apo.dll", "osb-helper.exe"]) {
+for (const file of ["yelloud_apo.dll", "yelloud-helper.exe"]) {
   copyFileSync(join(built, file), join(staged, file));
 }
 console.log(`Staged native files for ${target}`);

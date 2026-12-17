@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { app, setAutostart, setProtect, setShortcuts, setTheme } from "./lib/app.svelte.ts";
+  import {
+    app,
+    findUpdate,
+    installUpdate,
+    setAutostart,
+    setFindUpdates,
+    setProtect,
+    setShortcuts,
+    setTheme,
+  } from "./lib/app.svelte.ts";
   import type { Theme } from "./lib/backend.ts";
   import BrandMark from "./lib/BrandMark.svelte";
   import { arrows } from "./lib/radio.ts";
@@ -10,6 +19,15 @@
   const doseBg = $derived(
     percent >= 90 ? "#EF4444" : "linear-gradient(90deg, #FFD400, #FF8A00)",
   );
+
+  const working = $derived(app.update.step === "loading" || app.update.step === "starting");
+  const news = $derived.by(() => {
+    if (working) return "Updating…";
+    if (app.update.version) return `Yelloud ${app.update.version} is here`;
+    if (app.update.look === "busy") return "Looking…";
+    if (app.update.look === "failed") return "Could not look. Try again later.";
+    return app.update.look === "done" ? "You have the latest version" : `Version ${app.version}`;
+  });
 
   const THEMES: { id: Theme; label: string; about: string }[] = [
     { id: "system", label: "System", about: "Light or dark, like Windows" },
@@ -109,6 +127,25 @@
         {label}
       </button>
     {/each}
+  </div>
+</div>
+
+<div class="cb-card updates-card">
+  <Switch
+    name="Look for updates"
+    about="Every day, at GitHub"
+    on={app.find_updates}
+    change={setFindUpdates}
+  />
+  <div class="news" aria-live="polite">
+    <span>{news}</span>
+    {#if app.update.version}
+      <button type="button" class="cb-chip-btn is-boost" disabled={working} onclick={installUpdate}>Update</button>
+    {:else}
+      <button type="button" class="cb-chip-btn" disabled={app.update.look === "busy"} onclick={findUpdate}>
+        Look now
+      </button>
+    {/if}
   </div>
 </div>
 
@@ -251,6 +288,23 @@
     background: var(--cb-card);
     color: var(--cb-text);
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  }
+
+  .news {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--cb-border);
+    font-size: 11.5px;
+    color: var(--cb-muted);
+  }
+  .news button {
+    height: 26px;
+    font-size: 11px;
+    flex-shrink: 0;
   }
 
   .cb-brand-footer-card {

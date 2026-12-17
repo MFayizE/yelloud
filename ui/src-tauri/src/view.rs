@@ -6,12 +6,13 @@ use crate::mixer::{self, App};
 use crate::scale::step;
 use crate::settings::{Appearance, Band, DeviceSettings, Equalizer, Sound};
 use crate::status::StatusLine;
+use crate::updates::{self, UpdateView};
 use crate::{autostart, panes, shortcuts, tray};
-use osb_endpoints::helper::{self, Command};
+use yelloud_endpoints::helper::{self, Command};
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
-use windows_sys::core::w;
+use windows_sys::core::{w, PCWSTR};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -35,7 +36,9 @@ pub struct View {
     pub curves: Vec<Curve>,
     pub hearing: HearingView,
     pub theme: Appearance,
-    pub version: &'static str,
+    pub find_updates: bool,
+    pub update: UpdateView,
+    pub version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,6 +73,7 @@ pub fn booster(app: &AppHandle) -> MutexGuard<'_, Booster> {
 }
 
 fn look(app: &AppHandle) -> View {
+    let update = updates::shown(app);
     let autostart = autostart::is_on();
     let apps = app.state::<State>().apps.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut booster = booster(app);
@@ -97,7 +101,9 @@ fn look(app: &AppHandle) -> View {
             .collect(),
         hearing: booster.hearing(),
         theme: preferences.theme,
-        version: env!("CARGO_PKG_VERSION"),
+        find_updates: preferences.find_updates,
+        update,
+        version: app.package_info().version.to_string(),
     }
 }
 
@@ -303,17 +309,16 @@ pub fn solve(app: AppHandle) {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
-    let setup = exe.with_file_name("osb-helper.exe");
-    let setup: Vec<u16> = setup.to_string_lossy().encode_utf16().chain([0]).collect();
+    run(w!("runas"), &exe.with_file_name("yelloud-helper.exe").to_string_lossy(), w!("install"));
+}
+
+/// Opens a page in the browser.
+pub fn open(address: &str, end: &str) {
+    run(w!("open"), &format!("{address}{end}"), std::ptr::null());
+}
+
+fn run(how: PCWSTR, what: &str, with: PCWSTR) {
+    let what: Vec<u16> = what.encode_utf16().chain([0]).collect();
     let none = std::ptr::null();
-    unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            w!("runas"),
-            setup.as_ptr(),
-            w!("install"),
-            none,
-            SW_SHOWNORMAL,
-        );
-    }
+    unsafe { ShellExecuteW(std::ptr::null_mut(), how, what.as_ptr(), with, none, SW_SHOWNORMAL) };
 }
