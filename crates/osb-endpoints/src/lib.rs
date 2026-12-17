@@ -55,8 +55,9 @@ pub enum Condition {
     Attached { attempt: Attempt, proven: bool },
     /// Attached, but someone turned effects off for this device in the Windows sound settings.
     SwitchedOff,
-    /// `known`: we were attached here before and are in no slot now, so something took us out.
-    Missing { known: bool },
+    /// `taken_over`: we were attached here before, and now there is an effect that was not there
+    /// then. It may be a manager that runs us from inside its own effect.
+    Missing { taken_over: bool },
     /// Every way was tried and failed, and the device's effect settings are still the same.
     Unsupported,
 }
@@ -109,7 +110,7 @@ impl<R: Registry> Attacher<R> {
             return Condition::Unsupported;
         }
         let Some(record) = self.backup.endpoints.get(&endpoint.id) else {
-            return Condition::Missing { known: false };
+            return Condition::Missing { taken_over: false };
         };
         let ways = self.attempts(endpoint);
         let mut here = ways.into_iter().filter(|a| endpoint.attached == [a.slot]);
@@ -119,7 +120,8 @@ impl<R: Registry> Attacher<R> {
         let exact = here.find(|a| is_attached_as(&live, *a, &record.original));
         let Some(attempt) = exact.or(first) else {
             return Condition::Missing {
-                known: endpoint.attached.is_empty(),
+                taken_over: endpoint.attached.is_empty()
+                    && has_newcomer(&live, &record.original),
             };
         };
         if effects_switched_off(&live) {
@@ -444,6 +446,20 @@ fn apo_key() -> String {
 
 fn effects_switched_off(settings: &backup::Snapshot) -> bool {
     matches!(settings.get(DISABLE_ENHANCEMENTS), Some(Some(Value::Dword(d))) if *d != 0)
+}
+
+/// Whether an effect sits in one of our slots that was not in any of them originally.
+fn has_newcomer(live: &backup::Snapshot, original: &backup::Snapshot) -> bool {
+    let effects = |map: &backup::Snapshot| -> Vec<String> {
+        let names = Slot::ALL.into_iter().flat_map(|s| [Some(s.single()), s.chain()]).flatten();
+        names
+            .flat_map(|n| clsids(map.get(n).and_then(Option::as_ref)))
+            .filter(|c| endpoint::is_vendor_clsid(c))
+            .map(str::to_uppercase)
+            .collect()
+    };
+    let before = effects(original);
+    effects(live).iter().any(|c| !before.contains(c))
 }
 
 /// Whether `live` already has the APO in the requested slot only, and the vendor effect kept or

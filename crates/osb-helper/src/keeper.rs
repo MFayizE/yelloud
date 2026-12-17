@@ -1,7 +1,7 @@
 //! Keeps the booster attached and working: finds what is wrong, fixes it, and proves the result.
 
 use osb_endpoints::helper::DeviceState;
-use osb_endpoints::{Attacher, Attempt, Condition, Endpoint, Registry, Result};
+use osb_endpoints::{Attacher, Attempt, Change, Condition, Endpoint, Registry, Result};
 use osb_win_engine::selftest::Probe;
 use std::collections::HashMap;
 use std::io;
@@ -159,16 +159,21 @@ impl<R: Registry + Clone, A: Audio> Keeper<R, A> {
                 was_proven = proven;
             }
             _ => {
-                if mode != Mode::Now && condition == (Condition::Missing { known: true }) {
-                    let settled = [DeviceState::Works, DeviceState::Contested];
-                    if let Some(state) = self.recent(id).filter(|s| settled.contains(s)) {
-                        if mode == Mode::Changed {
-                            return Step::Known(state);
-                        }
+                if mode != Mode::Now {
+                    let settled = self.recent(id).filter(|s| {
+                        mode == Mode::Changed
+                            && matches!(s, DeviceState::Works | DeviceState::Contested)
+                    });
+                    if let Some(state) = settled {
+                        return Step::Known(state);
                     }
-                    // Some effect managers take our place and then run us from there. Attaching
-                    // once more would boost twice.
-                    if endpoint.active && self.audio.probe(id, CONNECTED) == Probe::Running {
+                    // Attaching next to a manager that already runs us would boost twice. Without
+                    // one, sound going through us means nothing: Windows keeps using the settings
+                    // it read when audio started, long after they are gone.
+                    if condition == (Condition::Missing { taken_over: true })
+                        && endpoint.active
+                        && self.audio.probe(id, CONNECTED) == Probe::Running
+                    {
                         return Step::Known(self.note(id, DeviceState::Works));
                     }
                     if !self.may_repair(id) {
@@ -176,12 +181,17 @@ impl<R: Registry + Clone, A: Audio> Keeper<R, A> {
                     }
                 }
                 self.findings.remove(id);
-                if let Err(e) = attacher.attach(id, attempts[0]) {
-                    report.notes.push(format!("{endpoint}: {e}"));
-                    return Step::Known(DeviceState::Failed);
+                match attacher.attach(id, attempts[0]) {
+                    Err(e) => {
+                        report.notes.push(format!("{endpoint}: {e}"));
+                        return Step::Known(DeviceState::Failed);
+                    }
+                    Ok(Change::Attached) => {
+                        report.notes.push(format!("{endpoint}: attached"));
+                        report.changed = true;
+                    }
+                    Ok(Change::None) => {}
                 }
-                report.notes.push(format!("{endpoint}: attached"));
-                report.changed = true;
             }
         }
 
@@ -382,6 +392,11 @@ mod tests {
         [(7, Value::Str(VENDOR.into()))]
     }
 
+    /// Settings left behind by another effect manager.
+    fn manager() -> [(u32, Value); 1] {
+        [(7, Value::Str("{EC1CC9CE-FAED-4822-828A-82A81A6F018F}".into()))]
+    }
+
     /// A PC with two connected devices and the booster installed and working.
     fn installed() -> Pc {
         let reg = Fake::pc("26100");
@@ -436,6 +451,20 @@ mod tests {
         assert_eq!(pc.audio.restarts.get(), 1);
     }
 
+    /// Seen on Windows 11: streams opened after the settings are gone still run us, because
+    /// Windows remembers them until audio restarts.
+    #[test]
+    fn a_wiped_device_is_repaired_even_while_sound_still_goes_through() {
+        let mut pc = installed();
+        for effects in [Some(vendor()), None] {
+            pc.reg.add_device(A, false, effects.as_ref().map(|e| &e[..]));
+            let report = pc.keeper.check(Mode::Changed).unwrap();
+            assert_eq!(slots(&pc.reg, A), [Slot::Endpoint]);
+            assert_eq!(states(&report), [DeviceState::Works; 2]);
+        }
+        assert_eq!(pc.audio.restarts.get(), 0, "nothing was broken yet, so nothing to interrupt");
+    }
+
     #[test]
     fn a_change_windows_picks_up_by_itself_needs_no_restart() {
         let mut pc = installed();
@@ -486,7 +515,7 @@ mod tests {
             for _ in 0..MAX_REPAIRS_PER_HOUR {
                 assert!(pc.keeper.may_repair(A));
             }
-            pc.reg.add_device(A, false, Some(&vendor()));
+            pc.reg.add_device(A, false, Some(&manager()));
             if !running {
                 pc.audio.load();
             }
@@ -597,7 +626,7 @@ mod tests {
     fn running_inside_another_effect_manager_is_not_doubled() {
         let mut pc = installed();
         // It put itself in our place, and runs us from there: the probe still finds us.
-        pc.reg.add_device(A, false, Some(&vendor()));
+        pc.reg.add_device(A, false, Some(&manager()));
         let report = pc.keeper.check(Mode::Changed).unwrap();
         assert_eq!(states(&report), [DeviceState::Works; 2]);
         assert!(slots(&pc.reg, A).is_empty());
