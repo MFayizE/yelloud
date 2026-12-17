@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+        <defs><linearGradient id="ai252_94u_b" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#1A263C"/><stop offset="55%" stop-color="#0B1220"/><stop offset="100%" stop-color="#060A13"/></linearGradient></defs>
+        <rect width="1024" height="1024" rx="226" fill="url(#ai252_94u_b)"/>
+        <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="rgba(160,190,235,0.28)" stroke-width="10"/>
+        <svg x="181.4" y="204.2" width="661.2" height="615.6" viewBox="0 0 116 108">
+        <defs>
+          
+          <linearGradient id="sym253_rqs_tri" x1="12%" y1="6%" x2="36%" y2="96%">
+            <stop offset="0%" stop-color="#FFE828"/>
+            <stop offset="38%" stop-color="#FFD400"/>
+            <stop offset="76%" stop-color="#FF9E00"/>
+            <stop offset="100%" stop-color="#FF7A00"/>
+          </linearGradient>
+          <linearGradient id="sym253_rqs_spec" x1="65%" y1="10%" x2="25%" y2="75%">
+            <stop offset="0%" stop-color="#FFF469" stop-opacity="0.55"/>
+            <stop offset="55%" stop-color="#FFF469" stop-opacity="0.12"/>
+            <stop offset="100%" stop-color="#FFF469" stop-opacity="0"/>
+          </linearGradient>
+          <linearGradient id="sym253_rqs_rim" x1="0%" y1="100%" x2="50%" y2="45%">
+            <stop offset="0%" stop-color="#FF6A00" stop-opacity="0.35"/>
+            <stop offset="100%" stop-color="#FF6A00" stop-opacity="0"/>
+          </linearGradient>
+          <linearGradient id="sym253_rqs_arc" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#FFE624"/>
+            <stop offset="50%" stop-color="#FFD400"/>
+            <stop offset="100%" stop-color="#FF8A00"/>
+          </linearGradient>
+          <clipPath id="sym253_rqs_clip"><path d="M 14 28 C 14 14 25 8 36 15 L 70 43 C 79 49 79 59 70 65 L 36 93 C 25 100 14 94 14 80 Z"/></clipPath>
+          
+        </defs>
+      <g transform="rotate(13 52 54)">
+        <path d="M 14 28 C 14 14 25 8 36 15 L 70 43 C 79 49 79 59 70 65 L 36 93 C 25 100 14 94 14 80 Z" fill="url(#sym253_rqs_tri)"/>
+        
+        <g clip-path="url(#sym253_rqs_clip)">
+          <rect x="0" y="0" width="120" height="112" fill="url(#sym253_rqs_spec)"/>
+          <rect x="0" y="0" width="120" height="112" fill="url(#sym253_rqs_rim)"/>
+        </g>
+      
+        <path d="M 78.3 28.8 A 45 45 0 0 1 78.3 79.2" fill="none" stroke="url(#sym253_rqs_arc)" stroke-width="9" stroke-linecap="round"/>
+        <path d="M 89.8 15.8 A 62 62 0 0 1 89.8 92.2" fill="none" stroke="url(#sym253_rqs_arc)" stroke-width="9" stroke-linecap="round"/>
+        
+      </g></svg>
+        
+      </svg>

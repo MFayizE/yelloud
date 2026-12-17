@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Yelloud: turn Windows up past 100%</title>
+    <meta name="description" content="Yelloud makes Windows louder. Boost everything up to 500%, give each app its own volume, and tune the sound for your headphones, from a small icon next to the clock. Free and open source." />
+    <meta name="theme-color" content="#0B1220" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Yelloud: turn Windows up past 100%" />
+    <meta property="og:description" content="Boost everything up to 500%, give each app its own volume, and tune the sound for your headphones. Free and open source." />
+    <meta property="og:url" content="https://mfayize.github.io/yelloud/" />
+    <meta property="og:image" content="https://mfayize.github.io/yelloud/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="module" crossorigin src="./assets/index-5Nj29TqB.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DUxtjcpW.css">
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <linearGradient id="mark-play" x1="12%" y1="6%" x2="36%" y2="96%">
+          <stop offset="0%" stop-color="#FFE828" />
+          <stop offset="38%" stop-color="#FFD400" />
+          <stop offset="76%" stop-color="#FF9E00" />
+          <stop offset="100%" stop-color="#FF7A00" />
+        </linearGradient>
+        <linearGradient id="mark-wave" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#FFE624" />
+          <stop offset="50%" stop-color="#FFD400" />
+          <stop offset="100%" stop-color="#FF8A00" />
+        </linearGradient>
+        <symbol id="mark" viewBox="0 0 116 108">
+          <g transform="rotate(13 52 54)">
+            <path d="M 14 28 C 14 14 25 8 36 15 L 70 43 C 79 49 79 59 70 65 L 36 93 C 25 100 14 94 14 80 Z" fill="var(--mark-play, url(#mark-play))" />
+            <path d="M 78.3 28.8 A 45 45 0 0 1 78.3 79.2" fill="none" stroke="var(--mark-wave, url(#mark-wave))" stroke-width="9" stroke-linecap="round" />
+            <path d="M 89.8 15.8 A 62 62 0 0 1 89.8 92.2" fill="none" stroke="var(--mark-wave, url(#mark-wave))" stroke-width="9" stroke-linecap="round" />
+          </g>
+        </symbol>
+      </defs>
+    </svg>
+
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="bar">
+      <a class="brand" href="#top" aria-label="Yelloud, back to the top">
+        <svg class="brand-mark" aria-hidden="true"><use href="#mark" /></svg>
+        <span>Yelloud</span>
+      </a>
+      <nav class="bar-links" aria-label="Site">
+        <a href="#apps">Per app</a>
+        <a href="#headphones">Headphones</a>
+        <a href="https://github.com/MFayizE/yelloud">Source</a>
+      </nav>
+      <a class="button button-small" href="https://github.com/MFayizE/yelloud/releases/latest/download/Yelloud-Setup-x64.exe">Download</a>
+    </header>
+
+    <aside class="scale" aria-hidden="true">
+      <div class="scale-track">
+        <span class="tick major" style="--at: 100%"><b>500</b></span>
+        <span class="tick" style="--at: 90%"></span>
+        <span class="tick major" style="--at: 80%"><b>350</b></span>
+        <span class="tick" style="--at: 70%"></span>
+        <span class="tick major" style="--at: 60%"><b>200</b></span>
+        <span class="tick" style="--at: 50%"></span>
+        <span class="tick unity" style="--at: 40%"><b>100</b></span>
+        <span class="tick" style="--at: 30%"></span>
+        <span class="tick major" style="--at: 20%"><b>50</b></span>
+        <span class="tick" style="--at: 10%"></span>
+        <span class="tick major" style="--at: 0%"><b>0</b></span>
+        <span class="scale-fill"></span>
+        <span class="scale-knob"></span>
+      </div>
+      <output class="readout"><span class="readout-level">100</span><small>%</small><span class="readout-db">0.0 dB</span></output>
+    </aside>
+
+    <div class="flood" aria-hidden="true"></div>
+    <canvas class="surface" aria-hidden="true"></canvas>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <h1 class="hero-title">
+          <span class="line"><span>Windows stops</span></span>
+          <span class="line"><span>at 100%.</span></span>
+          <span class="line accent"><span>Yelloud doesn't.</span></span>
+        </h1>
+        <p class="hero-lede">
+          Turn everything on your PC up to 500%, give every app a volume of its own, and keep loud
+          parts clean with a limiter. From a small icon next to the clock.
+        </p>
+        <div class="hero-action">
+          <a class="button" href="https://github.com/MFayizE/yelloud/releases/latest/download/Yelloud-Setup-x64.exe">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0l-4-4m4 4l4-4M4 16h12" /></svg>
+            Download for Windows
+          </a>
+          <p class="hero-meta">
+            Windows 10 and 11 · 3 MB · free and open source ·
+            <a href="https://github.com/MFayizE/yelloud/releases/latest/download/Yelloud-Setup-arm64.exe">ARM version</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="line-story" id="line" aria-label="How it gets louder">
+        <div class="line-pin">
+          <div class="beats">
+            <div class="beat" data-beat="0">
+              <h2>At 100%, a quiet video stays quiet.</h2>
+              <p>The volume slider is at the end. The laptop speakers are doing all they can, and the dialogue is still lost under the fan.</p>
+            </div>
+            <div class="beat" data-beat="1">
+              <h2>Yelloud keeps turning it up.</h2>
+              <p>Past the line Windows draws, up to five times as loud, for everything at once: browsers, players, calls and games.</p>
+            </div>
+            <div class="beat" data-beat="2">
+              <h2>And holds the peaks.</h2>
+              <p>Boosted that far, loud parts would crackle. A limiter catches every peak just under the ceiling, so it gets louder and stays clean.</p>
+            </div>
+          </div>
+          <p class="ceiling-label" aria-hidden="true">ceiling <span>−0.5 dB</span></p>
+        </div>
+      </section>
+
+      <section class="apps" id="apps">
+        <div class="apps-head">
+          <h2>Every program gets a level of its own.</h2>
+          <p>Turn up the quiet lecture and leave the voice chat where it is. Programs show up as soon as they play something, and keep their level for next time.</p>
+        </div>
+        <div class="mixer" role="group" aria-label="Demonstration: a volume for each program">
+          <label class="channel">
+            <span class="channel-name">Google Chrome</span>
+            <span class="channel-value"><output>300</output>%</span>
+            <input type="range" min="0" max="1000" value="700" data-level="300" aria-label="Google Chrome volume" />
+          </label>
+          <label class="channel">
+            <span class="channel-name">Spotify</span>
+            <span class="channel-value"><output>180</output>%</span>
+            <input type="range" min="0" max="1000" value="560" data-level="180" aria-label="Spotify volume" />
+          </label>
+          <label class="channel">
+            <span class="channel-name">Discord</span>
+            <span class="channel-value"><output>60</output>%</span>
+            <input type="range" min="0" max="1000" value="240" data-level="60" aria-label="Discord volume" />
+          </label>
+          <label class="channel">
+            <span class="channel-name">Windows sounds</span>
+            <span class="channel-value"><output>100</output>%</span>
+            <input type="range" min="0" max="1000" value="400" data-level="100" aria-label="Windows sounds volume" />
+          </label>
+        </div>
+        <p class="note">Try the sliders. This is a demonstration; it does not change the sound of this device.</p>
+      </section>
+
+      <section class="phones" id="headphones">
+        <div class="phones-copy">
+          <h2>Your headphones, evened out.</h2>
+          <p>Every pair colours the sound: a little too much bass here, a dip in the voices there. Pick your model, and Yelloud corrects it.</p>
+          <div class="models" role="radiogroup" aria-label="Headphone model">
+          </div>
+          <p class="note phones-source"></p>
+        </div>
+        <figure class="graph">
+          <svg viewBox="0 0 640 380" role="img" aria-labelledby="graph-caption">
+            <g class="graph-grid"></g>
+            <path class="graph-before" />
+            <path class="graph-after" />
+            <g class="graph-labels"></g>
+          </svg>
+          <figcaption id="graph-caption"></figcaption>
+        </figure>
+      </section>
+
+      <section class="more" aria-label="More of what it does">
+        <dl class="facts">
+          <div><dt>An equalizer you draw</dt><dd>Drag a line across the bands, keep the curves you like, and hold a button to hear it without.</dd></div>
+          <div><dt>Five kinds of sound</dt><dd>For small speakers, films or speech, or only louder with nothing shaped. Night mode softens loud scenes.</dd></div>
+          <div><dt>Kind to your ears</dt><dd>Estimates how much your ears got this week on headphones, and can turn them down in time.</dd></div>
+          <div><dt>Every device remembered</dt><dd>Speakers, headphones and the monitor each keep their own settings. Yelloud switches along with Windows.</dd></div>
+        </dl>
+      </section>
+
+      <section class="real" id="app">
+        <div class="real-copy">
+          <h2>Lives next to the clock.</h2>
+          <p>Most days you never open the window. The icon does the work.</p>
+          <table class="controls">
+            <caption class="sr-only">Controls</caption>
+            <tbody>
+              <tr><th scope="row">Scroll on the icon</th><td>louder, quieter</td></tr>
+              <tr><th scope="row">Click it</th><td>small volume control</td></tr>
+              <tr><th scope="row">Middle-click it</th><td>mute</td></tr>
+              <tr><th scope="row"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></th><td>louder, quieter, in any program</td></tr>
+              <tr><th scope="row"><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>B</kbd></th><td>pause, to compare</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="windows">
+          <img class="win win-back" src="./shots/apps-light.webp" width="370" height="610" alt="Yelloud in light mode, showing a volume for each program" decoding="async" />
+          <img class="win win-front" src="./shots/level-dark.webp" width="370" height="610" alt="Yelloud in dark mode, boosting headphones to 240%" decoding="async" />
+        </div>
+      </section>
+
+      <section class="close" id="download">
+        <p class="close-level" aria-hidden="true">500<small>%</small></p>
+        <h2>Turn it up.</h2>
+        <div class="close-action">
+          <a class="button button-large" href="https://github.com/MFayizE/yelloud/releases/latest/download/Yelloud-Setup-x64.exe">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0l-4-4m4 4l4-4M4 16h12" /></svg>
+            Download for Windows
+          </a>
+          <a class="text-link" href="https://github.com/MFayizE/yelloud/releases/latest/download/Yelloud-Setup-arm64.exe">ARM version</a>
+          <a class="text-link" href="https://github.com/MFayizE/yelloud/releases">What's new</a>
+        </div>
+        <ul class="specs">
+          <li>Windows 10 and 11</li>
+          <li>About 3 MB</li>
+          <li>Updates itself when you say so</li>
+          <li>Collects nothing</li>
+        </ul>
+        <p class="close-warning">
+          Windows may say it protected your PC, because Yelloud is not signed yet. Choose
+          <b>More info</b>, then <b>Run anyway</b>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p>Yelloud is free software under the <a href="https://github.com/MFayizE/yelloud/blob/main/LICENSE">GPL-3.0</a>, made by Mohamed Fayis Elayodath.</p>
+      <nav aria-label="More">
+        <a href="https://github.com/MFayizE/yelloud">Source code</a>
+        <a href="https://github.com/MFayizE/yelloud/blob/main/docs/privacy.md">Privacy policy</a>
+        <a href="https://github.com/MFayizE/yelloud/blob/main/docs/code-signing-policy.md">Code signing policy</a>
+        <a href="https://github.com/MFayizE/yelloud/issues">Report a problem</a>
+      </nav>
+    </footer>
+
+  </body>
+</html>
