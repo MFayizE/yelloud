@@ -56,7 +56,7 @@ Every speaker and headphone keeps its own settings, and Yelloud switches along w
 ## Install
 
 1. [Download Yelloud](https://github.com/MFayizE/yelloud/releases/latest/download/Yelloud-Setup-x64.exe) and open it. It needs Windows 10 or 11.
-2. Windows may say that it protected your PC, because Yelloud does not have a paid signature yet. Choose **More info**, then **Run anyway**.
+2. Windows may say that it protected your PC, because Yelloud is [not signed yet](docs/code-signing-policy.md). Choose **More info**, then **Run anyway**.
 3. Allow the changes. Sound stops for a few seconds while your devices are set up.
 
 New versions show up in the app. One click installs them.
@@ -87,7 +87,7 @@ Yelloud adds an audio effect to your playback devices, the way manufacturers do.
 
 Windows normally only loads effects certified by Microsoft. Setup turns that rule off (`DisableProtectedAudioDG`), which can keep some copy-protected content from playing. Uninstalling puts this and every device back the way it was.
 
-Yelloud collects nothing. It only contacts GitHub, when it starts and then once a day, to look for a new version. You can turn that off.
+Yelloud collects nothing. It only contacts GitHub, when it starts and then once a day, to look for a new version. You can turn that off. More in the [privacy policy](docs/privacy.md).
 
 ## Build it yourself
 
@@ -110,6 +110,9 @@ The installer ends up in `target/release/bundle/nsis`. With `npm run dev`, the w
 | `ui` | the app |
 
 ## License
+
+[Code signing policy](docs/code-signing-policy.md) · [Privacy policy](docs/privacy.md)
+
 
 [GPL-3.0-or-later](LICENSE). You may use, study, change and share Yelloud. Versions you share must stay open too.
 

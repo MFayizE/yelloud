@@ -4936,7 +4936,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "yelloud"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4955,8 +4955,9 @@ dependencies = [
 
 [[package]]
 name = "yelloud-apo"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
+ "tauri-winres",
  "windows 0.58.0",
  "windows-core 0.58.0",
  "yelloud-dsp",
@@ -4965,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "yelloud-cli"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "clap",
  "hound",
@@ -4974,21 +4975,21 @@ dependencies = [
 
 [[package]]
 name = "yelloud-dsp"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "yelloud-dsp-ffi"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "yelloud-dsp",
 ]
 
 [[package]]
 name = "yelloud-endpoints"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5000,7 +5001,7 @@ dependencies = [
 
 [[package]]
 name = "yelloud-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "thiserror 2.0.21",
  "windows 0.58.0",
@@ -5010,11 +5011,12 @@ dependencies = [
 
 [[package]]
 name = "yelloud-helper"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "clap",
  "serde",
  "serde_json",
+ "tauri-winres",
  "windows-service",
  "windows-sys 0.61.2",
  "yelloud-endpoints",
@@ -5024,7 +5026,7 @@ dependencies = [
 
 [[package]]
 name = "yelloud-shm"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "windows 0.58.0",
  "yelloud-dsp",

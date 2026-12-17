@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Setup says what it is about to change in Windows, and asks first.
+- Uninstalling also removes what Yelloud shared with the audio engine. "Delete the application data" now also deletes your settings.
+- Every file says in its properties that it belongs to Yelloud.
+
 ## 1.0.0
 
 The first version of Yelloud.
