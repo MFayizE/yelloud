@@ -4,7 +4,7 @@
 
 The first version of Yelloud.
 
-- Turn everything on your PC up to 500%, without crackling.
+- Turn everything on your PC up to 500%. A limiter keeps loud parts from clipping.
 - Give every program a volume of its own.
 - Five kinds of sound for what you are listening to, and a night mode.
 - Evens out the sound of your headphones, from 8,850 measurements.
