@@ -1,0 +1,64 @@
+// The part of the app that runs outside the window: everything here is answered in Rust.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export interface Status {
+  /** Nothing is wrong. */
+  ok: boolean;
+  text: string;
+  /** What the button that solves the problem says. */
+  fix: string | null;
+}
+
+export type Mode = "clean" | "laptop" | "movie" | "voice" | "pure";
+
+/** Everything the windows show. Settings belong to the device in use. */
+export interface View {
+  device: string;
+  level: number;
+  muted: boolean;
+  mode: Mode;
+  night: boolean;
+  paused: boolean;
+  status: Status;
+  autostart: boolean;
+  shortcuts: boolean;
+  /** Explain where the app went when its window is closed. */
+  show_hint: boolean;
+  version: string;
+}
+
+interface Commands {
+  get_view: [void, View];
+  drawn: [void, void];
+  set_level: [{ level: number }, void];
+  set_muted: [{ muted: boolean }, void];
+  set_mode: [{ mode: Mode }, void];
+  set_night: [{ night: boolean }, void];
+  set_autostart: [{ on: boolean }, void];
+  set_shortcuts: [{ on: boolean }, void];
+  solve: [void, void];
+  hint_seen: [void, void];
+  open_window: [void, void];
+  fit_popup: [{ height: number }, void];
+}
+
+export interface Backend {
+  call<C extends keyof Commands>(name: C, args?: Commands[C][0]): Promise<Commands[C][1]>;
+  onView(react: (view: View) => void): Promise<unknown>;
+}
+
+const tauri: Backend = {
+  call: (name, args) => invoke(name, args ?? {}),
+  onView: (react) => listen<View>("view", (e) => react(e.payload)),
+};
+
+/** Lets the windows be looked at in a browser: /?level=200&device=Headphones&... */
+async function pretend(): Promise<Backend> {
+  const { pretendBackend } = await import("./pretend.ts");
+  return pretendBackend();
+}
+
+export const backend: Backend =
+  import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) ? await pretend() : tauri;

@@ -1,0 +1,76 @@
+@font-face {
+  font-family: Archivo;
+  font-display: block;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url("@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: Archivo;
+  font-display: swap;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url("@fontsource-variable/archivo/files/archivo-latin-ext-wdth-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0;
+}
+
+:root {
+  --ground: #dadfde;
+  /* Level up to 100%. */
+  --normal: #aeb7b6;
+  /* Level above 100%, and nothing else. */
+  --loud: #ffc60a;
+  --on-loud: #15181a;
+  --ink: #15181a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #15181a;
+    --normal: #3d4645;
+    --ink: #e8edec;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--ink);
+  font:
+    400 14px/1.35 Archivo,
+    "Segoe UI",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  cursor: default;
+}
+
+button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}

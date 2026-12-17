@@ -1,11 +1,11 @@
 //! The booster as the app sees it: the settings of every device, and how the one in use is doing.
 
-use crate::settings::{DeviceSettings, Sound, Store};
+use crate::settings::{DeviceSettings, Preferences, Store};
 use crate::status::{describe, Facts, StatusLine, MISSED_AFTER};
 use osb_dsp::BoosterParams;
 use osb_endpoints::helper::{self, Command, DeviceState, HelperStatus};
 use osb_endpoints::{Attacher, WindowsRegistry};
-use osb_shm::{OsbShmState, OutputId, OutputState, ShmView};
+use osb_shm::{OsbShmState, OutputId, ShmView};
 use osb_win_engine::default_render_id;
 use osb_win_engine::levels::is_playing;
 use std::path::PathBuf;
@@ -85,7 +85,7 @@ impl Observation {
 pub struct Booster {
     store: Store,
     shm: Option<ShmView>,
-    bypass: bool,
+    paused: bool,
     /// The device Windows plays to.
     output: Option<Output>,
     helper: HelperStatus,
@@ -101,7 +101,7 @@ impl Booster {
         Self {
             store: Store::open(settings_file),
             shm: None,
-            bypass: false,
+            paused: false,
             output: None,
             helper: HelperStatus::default(),
             helper_running: false,
@@ -130,7 +130,7 @@ impl Booster {
                 let settings = DeviceSettings {
                     name: output.name.clone(),
                     volume: old.volume_percent,
-                    sound: Sound::from_id(old.preset as u32),
+                    sound: old.preset.into(),
                     ..Default::default()
                 };
                 self.store.set(&output.key, settings);
@@ -153,7 +153,7 @@ impl Booster {
             self.connect();
         }
         if let Some(shared) = self.shared() {
-            shared.app_is_here(!self.bypass);
+            shared.app_is_here(!self.paused);
         }
 
         self.helper = seen.helper;
@@ -221,14 +221,23 @@ impl Booster {
         self.hand_over(&output);
     }
 
-    pub fn bypass(&self) -> bool {
-        self.bypass
+    pub fn preferences(&self) -> &Preferences {
+        self.store.preferences()
     }
 
-    pub fn set_bypass(&mut self, bypass: bool) {
-        self.bypass = bypass;
+    pub fn change_preferences(&mut self, how: impl FnOnce(&mut Preferences)) {
+        self.store.change_preferences(how);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Paused means that sound passes through as if the app was not there.
+    pub fn pause(&mut self, paused: bool) {
+        self.paused = paused;
         if let Some(shared) = self.shared() {
-            shared.app_is_here(!bypass);
+            shared.app_is_here(!paused);
         }
     }
 
@@ -241,28 +250,19 @@ impl Booster {
         self.helper.devices.get(&output.key).copied()
     }
 
-    /// Whether the effect is in place on the device in use.
-    pub fn is_set_up(&mut self) -> bool {
-        self.is_live() || self.device() == Some(DeviceState::Works)
-    }
-
-    /// Meters of the device in use.
-    pub fn meters(&self) -> Option<&OutputState> {
-        self.shared()?.output(self.output.as_ref()?.id)
-    }
-
     /// Whether sound is going through the booster right now.
-    pub fn is_live(&mut self) -> bool {
+    fn is_live(&mut self) -> bool {
         let Some(id) = self.output.as_ref().map(|o| o.id) else {
             return false;
         };
-        let beats = self.meters().map_or(0, |o| o.heartbeat.load(Ordering::Relaxed));
+        let block = self.shared().and_then(|s| s.output(id));
+        let beats = block.map_or(0, |o| o.heartbeat.load(Ordering::Relaxed));
         self.heartbeat.observe(id, beats)
     }
 
     pub fn status(&mut self) -> StatusLine {
         describe(&Facts {
-            bypass: self.bypass,
+            paused: self.paused,
             live: self.is_live(),
             missed: self.missed(),
             helper_running: self.helper_running,

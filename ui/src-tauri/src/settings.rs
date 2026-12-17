@@ -23,18 +23,20 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub fn from_id(id: u32) -> Self {
-        match id {
-            1 => Self::Laptop,
-            2 => Self::Movie,
-            3 => Self::Voice,
-            4 => Self::Pure,
-            _ => Self::Clean,
-        }
-    }
-
     pub fn preset(self) -> Preset {
         Preset::from_id(self as u32)
+    }
+}
+
+impl From<Preset> for Sound {
+    fn from(preset: Preset) -> Self {
+        match preset {
+            Preset::CleanBoost => Self::Clean,
+            Preset::LaptopSpeakers => Self::Laptop,
+            Preset::MovieNight => Self::Movie,
+            Preset::VoiceMeetings => Self::Voice,
+            Preset::PureUnity => Self::Pure,
+        }
     }
 }
 
@@ -93,6 +95,8 @@ pub struct DeviceSettings {
     /// When the settings were last changed, in seconds since 1970.
     pub changed: u64,
     pub volume: f32,
+    /// Keeps the volume for when the sound comes back.
+    pub muted: bool,
     pub sound: Sound,
     pub night: bool,
     pub ceiling_db: f32,
@@ -106,6 +110,7 @@ impl Default for DeviceSettings {
             name: String::new(),
             changed: 0,
             volume: 100.0,
+            muted: false,
             sound: Sound::default(),
             night: false,
             ceiling_db: -0.5,
@@ -129,7 +134,7 @@ impl DeviceSettings {
             fill(own, &self.equalizer.bands);
         }
         BoosterParams {
-            volume_percent: self.volume,
+            volume_percent: if self.muted { 0.0 } else { self.volume },
             preset: self.sound.preset(),
             bypass: false,
             ceiling_dbtp: self.ceiling_db,
@@ -140,10 +145,26 @@ impl DeviceSettings {
     }
 }
 
+/// Choices that have nothing to do with a device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub shortcuts: bool,
+    /// The user knows that the app lives next to the clock.
+    pub hint_seen: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self { shortcuts: true, hint_seen: false }
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Contents {
     version: u32,
+    app: Preferences,
     /// By the GUID of the device.
     devices: BTreeMap<String, DeviceSettings>,
 }
@@ -185,6 +206,15 @@ impl Store {
 
     pub fn set(&mut self, id: &str, settings: DeviceSettings) {
         self.contents.devices.insert(id.to_string(), settings);
+        self.unsaved = true;
+    }
+
+    pub fn preferences(&self) -> &Preferences {
+        &self.contents.app
+    }
+
+    pub fn change_preferences(&mut self, how: impl FnOnce(&mut Preferences)) {
+        how(&mut self.contents.app);
         self.unsaved = true;
     }
 
@@ -293,6 +323,13 @@ mod tests {
         std::fs::write(folder.0.join("settings.json"), text).unwrap();
         let expected = DeviceSettings { name: "S".into(), volume: 140.0, ..Default::default() };
         assert_eq!(folder.store().get(A, "S"), expected);
+    }
+
+    #[test]
+    fn muting_keeps_the_volume() {
+        let muted = DeviceSettings { volume: 180.0, muted: true, ..Default::default() };
+        assert_eq!(muted.to_params().volume_percent, 0.0);
+        assert_eq!(DeviceSettings { muted: false, ..muted }.to_params().volume_percent, 180.0);
     }
 
     #[test]

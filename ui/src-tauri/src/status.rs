@@ -15,12 +15,12 @@ pub struct StatusLine {
     /// Nothing is wrong.
     pub ok: bool,
     pub text: &'static str,
-    /// Label of the button that asks the helper to repair everything now.
+    /// Label of the button that solves the problem.
     pub fix: Option<&'static str>,
 }
 
 pub struct Facts<'a> {
-    pub bypass: bool,
+    pub paused: bool,
     /// Sound is going through the booster right now.
     pub live: bool,
     /// How long sound has been playing without going through the booster.
@@ -36,8 +36,8 @@ pub fn describe(facts: &Facts) -> StatusLine {
     let fine = |text| StatusLine { ok: true, text, fix: None };
     let bad = |text, fix| StatusLine { ok: false, text, fix };
 
-    if facts.bypass {
-        return bad("Paused", None);
+    if facts.paused {
+        return bad("Paused, sound plays as recorded", Some("Resume"));
     }
     match facts.helper.stopped {
         Some(Stopped::Crashes) => {
@@ -89,7 +89,7 @@ mod tests {
         let empty = HelperStatus::default();
         let mut helper = HelperStatus::default();
         let mut facts = Facts {
-            bypass: false,
+            paused: false,
             live: false,
             missed: Duration::ZERO,
             helper_running: true,
@@ -124,6 +124,7 @@ mod tests {
         let solvable = [
             line(|_, h| h.stopped = Some(Stopped::Crashes)),
             line(|_, h| h.stopped = Some(Stopped::Blocked)),
+            line(|f, _| f.paused = true),
             line(|f, _| f.helper_running = false),
             line(|f, _| f.device = Some(DeviceState::SwitchedOff)),
             line(|f, _| f.device = Some(DeviceState::Contested)),
