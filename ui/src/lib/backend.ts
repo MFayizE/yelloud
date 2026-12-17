@@ -2,6 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { Band } from "./curve.ts";
 
 export interface Status {
   /** Nothing is wrong. */
@@ -12,6 +13,27 @@ export interface Status {
 }
 
 export type Mode = "clean" | "laptop" | "movie" | "voice" | "pure";
+
+export interface App {
+  id: string;
+  name: string;
+  level: number;
+  /** Has a level of its own instead of following everything else. */
+  own: boolean;
+  playing: boolean;
+}
+
+export interface Headphone {
+  id: number;
+  name: string;
+  by: string;
+  form: string;
+}
+
+export interface Equalizer {
+  on: boolean;
+  bands: Band[];
+}
 
 /** Everything the windows show. Settings belong to the device in use. */
 export interface View {
@@ -26,6 +48,20 @@ export interface View {
   shortcuts: boolean;
   /** Explain where the app went when its window is closed. */
   show_hint: boolean;
+  apps: App[];
+  tuning: { name: string; by: string } | null;
+  /** What the headphone in use probably is. */
+  guess: Headphone | null;
+  equalizer: Equalizer;
+  curves: { name: string; bands: Band[] }[];
+  hearing: {
+    headphones: boolean;
+    /** Share of what is safe in a week. */
+    week: number;
+    hours: number;
+    protect: boolean;
+    eased_db: number;
+  };
   version: string;
 }
 
@@ -36,6 +72,14 @@ interface Commands {
   set_muted: [{ muted: boolean }, void];
   set_mode: [{ mode: Mode }, void];
   set_night: [{ night: boolean }, void];
+  set_app_level: [{ id: string; level: number | null }, void];
+  find_headphones: [{ query: string }, Headphone[]];
+  set_tuning: [{ id: number | null }, void];
+  set_equalizer: [{ equalizer: Equalizer }, void];
+  keep_curve: [{ name: string }, void];
+  drop_curve: [{ name: string }, void];
+  compare: [{ flat: boolean }, void];
+  set_protect: [{ on: boolean }, void];
   set_autostart: [{ on: boolean }, void];
   set_shortcuts: [{ on: boolean }, void];
   solve: [void, void];

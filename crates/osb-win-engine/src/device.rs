@@ -16,7 +16,7 @@ pub enum DeviceError {
     Windows(#[from] windows::core::Error),
 }
 
-pub(crate) struct ComGuard {
+pub struct ComGuard {
     should_uninit: bool,
 }
 

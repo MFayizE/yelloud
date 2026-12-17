@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { app, setAutostart, setShortcuts } from "./lib/app.svelte.ts";
+  import { app, setAutostart, setProtect, setShortcuts } from "./lib/app.svelte.ts";
   import Switch from "./lib/Switch.svelte";
+
+  const percent = $derived(Math.round(app.hearing.week * 100));
+  const hours = $derived(app.hearing.hours);
 </script>
 
 <main>
@@ -9,6 +12,21 @@
     about="Without the app, sound plays as usual"
     on={app.autostart}
     change={setAutostart}
+  />
+  <h2>Your ears this week</h2>
+  <div class="week" role="img" aria-label="{percent} percent of what is safe in a week, estimated">
+    <span style:width="{Math.min(100, percent)}%"></span>
+    <b>{percent}%</b>
+  </div>
+  <p>
+    Of what is safe, in {hours} {hours === 1 ? "hour" : "hours"} on headphones. An estimate: a PC can't
+    measure how loud yours really are.
+  </p>
+  <Switch
+    name="Protect my ears"
+    about="At 100%, slowly turn headphones down to a safe level"
+    on={app.hearing.protect}
+    change={setProtect}
   />
   <Switch name="Keyboard shortcuts" about="Work in every program" on={app.shortcuts} change={setShortcuts} />
   <dl class:off={!app.shortcuts}>
@@ -59,6 +77,31 @@
   }
   dd {
     margin: 0;
+  }
+  .week {
+    flex: none;
+    position: relative;
+    margin: 0 14px;
+    height: 34px;
+    outline: 1px solid var(--ink);
+  }
+  .week span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--normal);
+    border-right: 2px solid var(--ink);
+  }
+  .week b {
+    position: relative;
+    display: block;
+    padding: 0 9px;
+    font-size: 22px;
+    line-height: 34px;
+    font-variation-settings: "wdth" 84, "wght" 500;
+  }
+  p {
+    margin: 6px 14px 4px;
+    font-size: 13px;
   }
   footer {
     margin: auto 14px 12px;

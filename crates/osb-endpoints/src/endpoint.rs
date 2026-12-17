@@ -17,6 +17,9 @@ const NULL_GUID: &str = "{00000000-0000-0000-0000-000000000000}";
 const COMBINED_DEVICE: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},41";
 const ENDPOINT_NAME: &str = "{a45c254e-df1c-4efd-8020-67d146a850e0},2";
 const DEVICE_NAME: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
+const FORM_FACTOR: &str = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0";
+/// Headphones and headsets.
+const ON_THE_HEAD: [u32; 2] = [3, 5];
 
 pub(crate) const DISABLE_ENHANCEMENTS: &str = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
 
@@ -91,6 +94,8 @@ pub struct Endpoint {
     /// Connected and usable right now.
     pub active: bool,
     pub combined_bluetooth: bool,
+    /// Worn on the head, as far as Windows knows. A headphone jack often counts as speakers.
+    pub headphones: bool,
     pub legacy_only: bool,
     /// Every slot the APO currently sits in. More than one is a fault.
     pub attached: Vec<Slot>,
@@ -156,6 +161,9 @@ impl Endpoint {
             device: reg.get_str(&props, DEVICE_NAME).unwrap_or_default(),
             active: reg.get_dword(&key, "DeviceState") == Some(1),
             combined_bluetooth: reg.get(&props, COMBINED_DEVICE).is_some(),
+            headphones: reg
+                .get_dword(&props, FORM_FACTOR)
+                .is_some_and(|form| ON_THE_HEAD.contains(&form)),
             legacy_only: LEGACY_EFFECTS.into_iter().any(vendor)
                 && !MODERN_EFFECTS.into_iter().any(vendor),
             attached: slots_with(&ours),

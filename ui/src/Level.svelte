@@ -1,15 +1,40 @@
 <script lang="ts">
-  import { app, deviceName, MODES, reading, readingStyle, setLevel } from "./lib/app.svelte.ts";
+  import {
+    app,
+    deviceName,
+    isReset,
+    MODES,
+    reading,
+    readingStyle,
+    reset,
+    setLevel,
+    setMuted,
+  } from "./lib/app.svelte.ts";
   import { MARKS, position } from "./lib/scale.ts";
   import Slider from "./lib/Slider.svelte";
+
+  const news = $derived(
+    !app.status.ok
+      ? ""
+      : app.hearing.eased_db < 0
+        ? `Turned down ${-app.hearing.eased_db} dB for your ears`
+        : app.status.text,
+  );
 </script>
 
-<Slider>
+<Slider
+  label="Volume"
+  level={app.level}
+  muted={app.muted}
+  set={setLevel}
+  {reset}
+  toggleMute={() => setMuted(!app.muted)}
+>
   {#snippet children(copy)}
     <header>
       <strong>{deviceName()}</strong>
       <span>{app.level > 100 ? MODES[app.mode].name : "As recorded"}{app.night ? ", night mode" : ""}</span>
-      <span class="status">{app.status.ok ? app.status.text : ""}</span>
+      <span>{news}</span>
     </header>
 
     <div class="number" style:font-variation-settings={readingStyle()} aria-hidden="true">
@@ -27,6 +52,10 @@
         onclick={() => setLevel(mark)}>{mark}</button
       >
     {/each}
+
+    {#if !isReset() && !copy}
+      <button class="reset" onpointerdown={(e) => e.stopPropagation()} onclick={reset}>Back to 100</button>
+    {/if}
   {/snippet}
 </Slider>
 
@@ -74,6 +103,17 @@
   }
   .full {
     font-weight: 700;
+  }
+  .reset {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    padding: 10px 14px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .reset:hover {
+    font-weight: 550;
   }
   /* There is no room above the highest one. */
   .mark:first-of-type {

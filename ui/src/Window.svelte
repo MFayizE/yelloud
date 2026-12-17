@@ -1,10 +1,11 @@
 <script lang="ts">
+  import Apps from "./Apps.svelte";
   import Level from "./Level.svelte";
-  import { app, hintSeen, isReset, reset, solve } from "./lib/app.svelte.ts";
+  import { app, hintSeen, solve } from "./lib/app.svelte.ts";
   import Settings from "./Settings.svelte";
   import Tone from "./Tone.svelte";
 
-  const PAGES = { Level, Tone, Settings };
+  const PAGES = { Level, Apps, Tone, Settings };
   let page = $state<keyof typeof PAGES>("Level");
   const Page = $derived(PAGES[page]);
 </script>
@@ -30,9 +31,6 @@
       onclick={() => (page = name as keyof typeof PAGES)}>{name}</button
     >
   {/each}
-  {#if page === "Level"}
-    <button class="reset" class:unneeded={isReset()} onclick={reset}>Back to 100</button>
-  {/if}
 </nav>
 
 <style>
@@ -48,17 +46,6 @@
   nav button {
     padding: 10px 12px 11px;
     line-height: 1.2;
-  }
-  nav .reset {
-    margin-left: auto;
-    padding-left: 0;
-    white-space: nowrap;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  /* Keeps its place, so it does not jump into reach while the level moves. */
-  .unneeded {
-    visibility: hidden;
   }
   nav button:hover {
     font-weight: 550;

@@ -1,7 +1,10 @@
 //! What the windows and the tray show, and everything that can be changed from them.
 
-use crate::booster::Booster;
-use crate::settings::{DeviceSettings, Sound};
+use crate::booster::{Booster, HearingView};
+use crate::headphones::{self, Headphone};
+use crate::mixer::{self, App};
+use crate::scale::step;
+use crate::settings::{Band, DeviceSettings, Equalizer, Sound};
 use crate::status::StatusLine;
 use crate::{autostart, panes, shortcuts, tray};
 use osb_endpoints::helper::{self, Command};
@@ -24,17 +27,38 @@ pub struct View {
     pub autostart: bool,
     pub shortcuts: bool,
     pub show_hint: bool,
+    pub apps: Vec<App>,
+    pub tuning: Option<Measured>,
+    /// What the headphone in use probably is.
+    pub guess: Option<Headphone>,
+    pub equalizer: Equalizer,
+    pub curves: Vec<Curve>,
+    pub hearing: HearingView,
     pub version: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Measured {
+    pub name: String,
+    pub by: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Curve {
+    pub name: String,
+    pub bands: Vec<Band>,
 }
 
 pub struct State {
     pub booster: Mutex<Booster>,
+    /// Filled by the mixer.
+    pub apps: Mutex<Vec<App>>,
     sent: Mutex<Option<View>>,
 }
 
 impl State {
     pub fn new(booster: Booster) -> Self {
-        Self { booster: Mutex::new(booster), sent: Mutex::new(None) }
+        Self { booster: Mutex::new(booster), apps: Mutex::default(), sent: Mutex::new(None) }
     }
 }
 
@@ -46,11 +70,13 @@ pub fn booster(app: &AppHandle) -> MutexGuard<'_, Booster> {
 
 fn look(app: &AppHandle) -> View {
     let autostart = autostart::is_on();
+    let apps = app.state::<State>().apps.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut booster = booster(app);
     let settings = booster.settings();
     let preferences = booster.preferences().clone();
     View {
         device: booster.device_name().to_string(),
+        guess: headphones::guess_once(booster.device_name()),
         level: settings.volume.round(),
         muted: settings.muted,
         mode: settings.sound,
@@ -60,6 +86,15 @@ fn look(app: &AppHandle) -> View {
         autostart,
         shortcuts: preferences.shortcuts,
         show_hint: !preferences.hint_seen,
+        apps,
+        tuning: settings.tuning.map(|t| Measured { name: t.headphone, by: t.by }),
+        equalizer: settings.equalizer,
+        curves: booster
+            .curves()
+            .iter()
+            .map(|(name, bands)| Curve { name: name.clone(), bands: bands.clone() })
+            .collect(),
+        hearing: booster.hearing(),
         version: env!("CARGO_PKG_VERSION"),
     }
 }
@@ -78,17 +113,8 @@ pub fn show(app: &AppHandle) {
 /// Changes the settings of the device in use.
 pub fn change(app: &AppHandle, how: impl FnOnce(&mut DeviceSettings)) {
     booster(app).change(how);
+    mixer::look(app);
     show(app);
-}
-
-/// One step louder or quieter. Stops at 100% on the way, so nobody passes it by accident.
-fn step(level: f32, by: f32) -> f32 {
-    let next = level + by;
-    if (level < 100.0 && next > 100.0) || (level > 100.0 && next < 100.0) {
-        100.0
-    } else {
-        next.clamp(0.0, 500.0)
-    }
 }
 
 /// For wheel and shortcuts, where the hand is not in a window that shows the result.
@@ -110,11 +136,14 @@ pub fn pause(app: &AppHandle, paused: Option<bool>) {
     let paused = paused.unwrap_or(!booster.is_paused());
     booster.pause(paused);
     drop(booster);
+    mixer::look(app);
     show(app);
 }
 
 #[tauri::command(async)]
 pub fn get_view(app: AppHandle) -> View {
+    // The programs are only kept up to date while someone is looking.
+    mixer::look(&app);
     look(&app)
 }
 
@@ -144,6 +173,58 @@ pub fn set_mode(app: AppHandle, mode: Sound) {
 #[tauri::command(async)]
 pub fn set_night(app: AppHandle, night: bool) {
     change(&app, |s| s.night = night);
+}
+
+#[tauri::command(async)]
+pub fn set_app_level(app: AppHandle, id: String, level: Option<f32>) {
+    booster(&app).set_program(&id, level);
+    mixer::look(&app);
+}
+
+#[tauri::command(async)]
+pub fn find_headphones(query: String) -> Vec<Headphone> {
+    headphones::find(&query, 40)
+}
+
+#[tauri::command(async)]
+pub fn set_tuning(app: AppHandle, id: Option<usize>) {
+    let tuning = id.and_then(headphones::tuning);
+    change(&app, |s| s.tuning = tuning);
+}
+
+#[tauri::command(async)]
+pub fn set_equalizer(app: AppHandle, equalizer: Equalizer) {
+    change(&app, |s| s.equalizer = equalizer);
+}
+
+/// Saves the present curve under a name.
+#[tauri::command(async)]
+pub fn keep_curve(app: AppHandle, name: String) {
+    let name: String = name.trim().chars().take(40).collect();
+    if !name.is_empty() {
+        let mut booster = booster(&app);
+        let bands = booster.settings().equalizer.bands;
+        booster.set_curve(&name, Some(bands));
+    }
+    show(&app);
+}
+
+#[tauri::command(async)]
+pub fn drop_curve(app: AppHandle, name: String) {
+    booster(&app).set_curve(&name, None);
+    show(&app);
+}
+
+/// Leaves equalizer and tuning out while a button is held.
+#[tauri::command(async)]
+pub fn compare(app: AppHandle, flat: bool) {
+    booster(&app).compare(flat);
+}
+
+#[tauri::command(async)]
+pub fn set_protect(app: AppHandle, on: bool) {
+    booster(&app).change_preferences(|p| p.protect_hearing = on);
+    show(&app);
 }
 
 #[tauri::command(async)]
@@ -201,19 +282,5 @@ pub fn solve(app: AppHandle) {
             none,
             SW_SHOWNORMAL,
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::step;
-
-    #[test]
-    fn steps_stop_at_100_in_both_directions() {
-        assert_eq!(step(98.0, 5.0), 100.0);
-        assert_eq!(step(103.0, -5.0), 100.0);
-        assert_eq!(step(100.0, 5.0), 105.0);
-        assert_eq!(step(100.0, -5.0), 95.0);
-        assert_eq!((step(498.0, 5.0), step(2.0, -5.0)), (500.0, 0.0));
     }
 }

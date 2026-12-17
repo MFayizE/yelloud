@@ -75,6 +75,9 @@ impl Band {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tuning {
     pub headphone: String,
+    /// Who measured it.
+    #[serde(default)]
+    pub by: String,
     pub preamp_db: f32,
     pub bands: Vec<Band>,
 }
@@ -152,11 +155,13 @@ pub struct Preferences {
     pub shortcuts: bool,
     /// The user knows that the app lives next to the clock.
     pub hint_seen: bool,
+    /// Turn down headphones after a week's worth of loud sound.
+    pub protect_hearing: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { shortcuts: true, hint_seen: false }
+        Self { shortcuts: true, hint_seen: false, protect_hearing: false }
     }
 }
 
@@ -165,6 +170,10 @@ impl Default for Preferences {
 struct Contents {
     version: u32,
     app: Preferences,
+    /// Programs with a level of their own, by file name.
+    programs: BTreeMap<String, f32>,
+    /// Curves the user drew and named.
+    curves: BTreeMap<String, Vec<Band>>,
     /// By the GUID of the device.
     devices: BTreeMap<String, DeviceSettings>,
 }
@@ -206,6 +215,32 @@ impl Store {
 
     pub fn set(&mut self, id: &str, settings: DeviceSettings) {
         self.contents.devices.insert(id.to_string(), settings);
+        self.unsaved = true;
+    }
+
+    pub fn programs(&self) -> &BTreeMap<String, f32> {
+        &self.contents.programs
+    }
+
+    /// `None` lets the program follow everything else again.
+    pub fn set_program(&mut self, id: &str, level: Option<f32>) {
+        match level {
+            Some(level) => self.contents.programs.insert(id.into(), level.clamp(0.0, 500.0)),
+            None => self.contents.programs.remove(id),
+        };
+        self.unsaved = true;
+    }
+
+    pub fn curves(&self) -> &BTreeMap<String, Vec<Band>> {
+        &self.contents.curves
+    }
+
+    /// `None` deletes it.
+    pub fn set_curve(&mut self, name: &str, bands: Option<Vec<Band>>) {
+        match bands {
+            Some(bands) => self.contents.curves.insert(name.into(), bands),
+            None => self.contents.curves.remove(name),
+        };
         self.unsaved = true;
     }
 
@@ -271,7 +306,12 @@ mod tests {
             volume: 230.0,
             sound: Sound::Movie,
             night: true,
-            tuning: Some(Tuning { headphone: "X".into(), preamp_db: -5.0, bands: vec![band] }),
+            tuning: Some(Tuning {
+                headphone: "X".into(),
+                by: "Y".into(),
+                preamp_db: -5.0,
+                bands: vec![band],
+            }),
             equalizer: Equalizer { on: true, bands: vec![band; 3] },
             ..Default::default()
         }
@@ -323,6 +363,21 @@ mod tests {
         std::fs::write(folder.0.join("settings.json"), text).unwrap();
         let expected = DeviceSettings { name: "S".into(), volume: 140.0, ..Default::default() };
         assert_eq!(folder.store().get(A, "S"), expected);
+    }
+
+    #[test]
+    fn programs_and_curves_come_back_too() {
+        let folder = Folder::new("programs");
+        let mut store = folder.store();
+        let band = Band { shape: Shape::Bell, hz: 64.0, db: 4.0, q: 1.4 };
+        store.set_program("chrome.exe", Some(900.0));
+        store.set_program("discord.exe", Some(60.0));
+        store.set_program("discord.exe", None);
+        store.set_curve("Warm", Some(vec![band]));
+        store.save().unwrap();
+        let store = folder.store();
+        assert_eq!(store.programs(), &BTreeMap::from([("chrome.exe".to_string(), 500.0)]));
+        assert_eq!(store.curves()["Warm"], [band]);
     }
 
     #[test]

@@ -2,8 +2,13 @@
 
 mod autostart;
 mod booster;
+mod headphones;
+mod hearing;
 mod icon;
+mod mixer;
 mod panes;
+mod programs;
+mod scale;
 mod settings;
 mod shortcuts;
 mod status;
@@ -39,6 +44,14 @@ fn main() {
             view::set_muted,
             view::set_mode,
             view::set_night,
+            view::set_app_level,
+            view::find_headphones,
+            view::set_tuning,
+            view::set_equalizer,
+            view::keep_curve,
+            view::drop_curve,
+            view::compare,
+            view::set_protect,
             view::set_autostart,
             view::set_shortcuts,
             view::hint_seen,
@@ -48,7 +61,8 @@ fn main() {
         ])
         .setup(|app| {
             let folder = app.path().data_dir()?.join("OpenSoundBooster");
-            let mut booster = Booster::open(folder.join("settings.json"));
+            std::fs::create_dir_all(&folder)?;
+            let mut booster = Booster::open(folder.clone());
             booster.tick(Observation::make());
             let use_shortcuts = booster.preferences().shortcuts;
             app.manage(view::State::new(booster));
@@ -57,6 +71,7 @@ fn main() {
             app.manage(panes::Popup::default());
             tray::build(app)?;
             shortcuts::set(app, use_shortcuts);
+            mixer::start(app, folder.join("mixer.json"));
             view::show(app);
             if !std::env::args().any(|a| a == autostart::IN_BACKGROUND) {
                 panes::open_main(app);
@@ -70,7 +85,10 @@ fn main() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
+            // The effect stops first. The other way round, programs that were turned down would be
+            // too loud for a moment.
             view::booster(app).quit();
+            mixer::stop(app);
         }
     });
 }

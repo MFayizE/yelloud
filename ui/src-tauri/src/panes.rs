@@ -171,6 +171,11 @@ pub fn prepare_popup(app: &AppHandle) {
     });
 }
 
+/// Whether anyone can see what is going on.
+pub fn is_anything_open(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN).is_some() || popup(app, |p| p.exists)
+}
+
 /// To be called now and then. Gives the memory of an unused popup back.
 pub fn tidy_up(app: &AppHandle) {
     let unused = popup(app, |p| p.exists && p.used_at.is_some_and(|t| t.elapsed() > KEEP));

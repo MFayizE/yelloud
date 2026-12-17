@@ -1,10 +1,18 @@
-import type { Backend, Mode, View } from "./backend.ts";
+import type { Backend, Headphone, Mode, View } from "./backend.ts";
+import { bandsThrough } from "./curve.ts";
 
 export function pretendBackend(): Backend {
   const q = new URLSearchParams(location.search);
+  const found: Headphone[] = [
+    { id: 1, name: "JBL Live 770NC", by: "Rtings", form: "over-ear" },
+    { id: 2, name: "JBL Live 770NC (ANC on)", by: "Filk", form: "over-ear" },
+    { id: 3, name: "JBL Live 770NC (passive)", by: "Filk", form: "over-ear" },
+    { id: 4, name: "JBL Live 700BT", by: "Rtings", form: "over-ear" },
+  ];
+  const level = Number(q.get("level") ?? 150);
   const view: View = {
     device: q.get("device") ?? "BenQ GW2490T (NVIDIA High Definition Audio)",
-    level: Number(q.get("level") ?? 150),
+    level,
     muted: q.has("muted"),
     mode: (q.get("mode") ?? "laptop") as Mode,
     night: q.has("night"),
@@ -17,7 +25,29 @@ export function pretendBackend(): Backend {
     autostart: q.has("autostart"),
     shortcuts: true,
     show_hint: q.has("hint"),
-    version: "0.5.0",
+    apps: q.has("noapps")
+      ? []
+      : [
+          { id: "discord.exe", name: "Discord", level: 60, own: true, playing: true },
+          { id: "chrome.exe", name: "Google Chrome", level: 300, own: true, playing: true },
+          { id: "spotify.exe", name: "Spotify", level, own: false, playing: false },
+          { id: "system sounds", name: "Windows sounds", level, own: false, playing: false },
+        ],
+    tuning: q.has("tuned") ? { name: "JBL Live 770NC (ANC on)", by: "Filk" } : null,
+    guess: q.has("guess") ? found[0] : null,
+    equalizer: {
+      on: q.has("eq"),
+      bands: bandsThrough(q.has("eq") ? [7, 5.5, 3, 0, -2, -1.5, 0, 2.5, 4, 3] : Array(10).fill(0)),
+    },
+    curves: q.has("eq") ? [{ name: "Warm", bands: bandsThrough([5, 4, 2, 0, 0, 0, 0, -1, -2, -3]) }] : [],
+    hearing: {
+      headphones: true,
+      week: Number(q.get("week") ?? 0.34),
+      hours: 12.5,
+      protect: q.has("protect"),
+      eased_db: Number(q.get("eased") ?? 0),
+    },
+    version: "0.6.0",
   };
   let react = (_: View) => {};
   const change = (with_: Partial<View>) => {
@@ -30,6 +60,25 @@ export function pretendBackend(): Backend {
     set_muted: (a) => change({ muted: a.muted }),
     set_mode: (a) => change({ mode: a.mode }),
     set_night: (a) => change({ night: a.night }),
+    set_app_level: (a) =>
+      change({
+        apps: view.apps.map((p) =>
+          p.id === a.id ? { ...p, own: a.level !== null, level: a.level ?? view.level } : p,
+        ),
+      }),
+    find_headphones: (a) => {
+      const words = a.query.toLowerCase().split(/\s+/);
+      return a.query.trim() ? found.filter((h) => words.every((w: string) => h.name.toLowerCase().includes(w))) : [];
+    },
+    set_tuning: (a) => {
+      const h = found.find((h) => h.id === a.id);
+      change({ tuning: h ? { name: h.name, by: h.by } : null });
+    },
+    set_equalizer: (a) => change({ equalizer: a.equalizer }),
+    keep_curve: (a) =>
+      change({ curves: [...view.curves, { name: a.name, bands: view.equalizer.bands }] }),
+    drop_curve: (a) => change({ curves: view.curves.filter((c) => c.name !== a.name) }),
+    set_protect: (a) => change({ hearing: { ...view.hearing, protect: a.on } }),
     set_autostart: (a) => change({ autostart: a.on }),
     set_shortcuts: (a) => change({ shortcuts: a.on }),
     solve: () => change({ paused: false, status: { ok: true, text: "Active", fix: null } }),

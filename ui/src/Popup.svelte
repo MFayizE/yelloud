@@ -1,8 +1,24 @@
 <!-- What a click on the tray icon opens. -->
 <script lang="ts">
-  import { app, deviceName, fitPopup, openWindow, reading, readingStyle, reset, setMuted, setNight, solve } from "./lib/app.svelte.ts";
+  import {
+    app,
+    deviceName,
+    fitPopup,
+    openWindow,
+    reading,
+    readingStyle,
+    reset,
+    setLevel,
+    setMuted,
+    setNight,
+    solve,
+  } from "./lib/app.svelte.ts";
+  import AppRow from "./lib/AppRow.svelte";
   import Slider from "./lib/Slider.svelte";
   import Switch from "./lib/Switch.svelte";
+
+  // Those someone would want to change right now, and not so many that it becomes a list.
+  const playing = $derived(app.apps.filter((a) => a.playing || a.own).slice(0, 3));
 
   let height = $state(0);
   $effect(() => {
@@ -11,13 +27,24 @@
 </script>
 
 <div bind:offsetHeight={height}>
-<Slider across>
+<Slider
+  across
+  label="Volume"
+  level={app.level}
+  muted={app.muted}
+  set={setLevel}
+  {reset}
+  toggleMute={() => setMuted(!app.muted)}
+>
   {#snippet children()}
     <span class="number" style:font-variation-settings={readingStyle()} aria-hidden="true">{reading()}</span>
   {/snippet}
 </Slider>
 
 <p>{app.status.ok ? deviceName() : app.status.text}</p>
+{#each playing as program (program.id)}
+  <AppRow {program} />
+{/each}
 <div class="rows">
   {#if app.status.fix}
     <button onclick={solve}>{app.status.fix}</button>

@@ -1,37 +1,64 @@
-<!-- The level as a surface to drag. Lies behind whatever is passed in, which is drawn a second
-     time inside the loud part, in the color that can be read there. -->
+<!-- A level as a surface to drag. Lies behind whatever is passed in, which is drawn a second time
+     inside the loud part, in the color that can be read there. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { app, hold, nudge, reset, setLevel, setMuted, spoken } from "./app.svelte.ts";
+  import { hold } from "./app.svelte.ts";
   import { levelAt, NORMAL, position, step } from "./scale.ts";
 
-  let { across = false, children }: { across?: boolean; children: Snippet<[boolean]> } = $props();
+  interface Props {
+    /** From left to right instead of from bottom to top. */
+    across?: boolean;
+    label: string;
+    level: number;
+    muted?: boolean;
+    /** Which level this is, for `hold`. */
+    id?: string;
+    set: (level: number) => void;
+    /** What a double click does. */
+    reset: () => void;
+    toggleMute?: () => void;
+    /** The wheel changes the level. Not for sliders in a list, where it should scroll. */
+    wheel?: boolean;
+    children: Snippet<[boolean]>;
+  }
+  let {
+    across = false,
+    label,
+    level,
+    muted = false,
+    id = "",
+    set,
+    reset,
+    toggleMute,
+    wheel = true,
+    children,
+  }: Props = $props();
 
   let width = $state(0);
   let height = $state(0);
   let grip: { at: number; from: number } | null = null;
 
-  const edge = $derived(position(app.level));
+  const edge = $derived(position(level));
   const along = (e: PointerEvent) => (across ? e.clientX / width : -e.clientY / height);
 
   function grab(e: PointerEvent & { currentTarget: HTMLElement }) {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     grip = { at: along(e), from: edge };
-    hold(true);
+    hold(id);
   }
 
   // The level moves with the hand, from where it is. A click alone changes nothing: in a window
   // that is one big slider, it could otherwise blast someone's ears.
   function drag(e: PointerEvent) {
     if (!grip) return;
-    const level = levelAt(grip.from + along(e) - grip.at);
-    if (level !== app.level) setLevel(level);
+    const next = levelAt(grip.from + along(e) - grip.at);
+    if (next !== level) set(next);
   }
 
   function release() {
     grip = null;
-    hold(false);
+    hold(null);
   }
 
   function doubleClick(e: MouseEvent) {
@@ -39,8 +66,9 @@
   }
 
   function scroll(e: WheelEvent) {
+    if (!wheel) return;
     e.preventDefault();
-    if (e.deltaY) nudge((e.deltaY < 0 ? 1 : -1) * (e.ctrlKey ? 1 : 5));
+    if (e.deltaY) set(step(level, (e.deltaY < 0 ? 1 : -1) * (e.ctrlKey ? 1 : 5)));
   }
 
   function press(e: KeyboardEvent) {
@@ -55,9 +83,9 @@
       Home: -Infinity,
       End: Infinity,
     };
-    if (e.key === "m" || e.key === "M") void setMuted(!app.muted);
+    if (toggleMute && (e.key === "m" || e.key === "M")) toggleMute();
     else if (!(e.key in steps)) return;
-    else setLevel(e.key === "End" ? 500 : e.key === "Home" ? 0 : step(app.level, steps[e.key]));
+    else set(e.key === "End" ? 500 : e.key === "Home" ? 0 : step(level, steps[e.key]));
     e.preventDefault();
   }
 </script>
@@ -66,7 +94,7 @@
 <div
   class="slider"
   class:across
-  class:muted={app.muted}
+  class:muted
   style:--edge="{edge * 100}%"
   style:--normal-end="{NORMAL * 100}%"
   style:--w="{width}px"
@@ -84,20 +112,20 @@
     class="handle"
     role="slider"
     tabindex="0"
-    aria-label="Volume"
+    aria-label={label}
     aria-orientation={across ? "horizontal" : "vertical"}
     aria-valuemin="0"
     aria-valuemax="500"
-    aria-valuenow={app.level}
-    aria-valuetext={spoken()}
+    aria-valuenow={level}
+    aria-valuetext={muted ? `Muted, set to ${level} percent` : `${level} percent`}
     onkeydown={press}
   ></div>
   <div class="normal"></div>
+  <div class="edge"></div>
   <div class="face">{@render children(false)}</div>
   <div class="loud" aria-hidden="true" inert>
     <div class="face">{@render children(true)}</div>
   </div>
-  <div class="edge"></div>
 </div>
 
 <style>
@@ -161,14 +189,14 @@
   /* Yellow on light grey is easy to miss for some eyes. This line is not. */
   .edge {
     position: absolute;
-    inset: auto 0 clamp(0px, calc(var(--edge) - 1px), calc(100% - 2px));
+    /* Right on top of the level, and behind the text. */
+    inset: auto 0 min(var(--edge), calc(100% - 2px));
     height: 2px;
     background: var(--ink);
     pointer-events: none;
-    z-index: 2;
   }
   .across .edge {
-    inset: 0 auto 0 clamp(0px, calc(var(--edge) - 1px), calc(100% - 2px));
+    inset: 0 auto 0 min(var(--edge), calc(100% - 2px));
     width: 2px;
     height: auto;
   }

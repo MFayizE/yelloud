@@ -2309,7 +2309,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "open-sound-booster-app"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "osb-dsp",
  "osb-endpoints",
@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "osb-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "hound",
@@ -2352,21 +2352,21 @@ dependencies = [
 
 [[package]]
 name = "osb-dsp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "osb-dsp-ffi"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "osb-dsp",
 ]
 
 [[package]]
 name = "osb-endpoints"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "osb-helper"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "osb-endpoints",
@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "osb-shm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "osb-dsp",
  "windows 0.58.0",
@@ -2400,7 +2400,7 @@ dependencies = [
 
 [[package]]
 name = "osb-win-apo"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "osb-dsp",
  "osb-shm",
@@ -2410,11 +2410,12 @@ dependencies = [
 
 [[package]]
 name = "osb-win-engine"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "osb-shm",
  "thiserror 2.0.21",
  "windows 0.58.0",
+ "windows-core 0.58.0",
 ]
 
 [[package]]

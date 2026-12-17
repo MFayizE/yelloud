@@ -1,13 +1,16 @@
 //! The booster as the app sees it: the settings of every device, and how the one in use is doing.
 
-use crate::settings::{DeviceSettings, Preferences, Store};
+use crate::hearing::{self, Hearing};
+use crate::scale::shifted;
+use crate::settings::{Band, DeviceSettings, Preferences, Store};
 use crate::status::{describe, Facts, StatusLine, MISSED_AFTER};
 use osb_dsp::BoosterParams;
 use osb_endpoints::helper::{self, Command, DeviceState, HelperStatus};
 use osb_endpoints::{Attacher, WindowsRegistry};
 use osb_shm::{OsbShmState, OutputId, ShmView};
 use osb_win_engine::default_render_id;
-use osb_win_engine::levels::is_playing;
+use osb_win_engine::levels::{is_playing, volume_db};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,6 +25,7 @@ struct Output {
     /// GUID in curly brackets, the key of its settings.
     key: String,
     name: String,
+    headphones: bool,
 }
 
 /// Every device Windows remembers, connected or not.
@@ -32,10 +36,17 @@ fn known_outputs() -> Vec<Output> {
             Some(Output {
                 id: OutputId::parse(&e.id)?,
                 name: e.to_string(),
+                headphones: e.headphones,
                 key: e.id,
             })
         })
         .collect()
+}
+
+/// Counted in days since 1970.
+fn today() -> u32 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |t| (t.as_secs() / 86_400) as u32)
 }
 
 /// Tells whether audio is flowing through the APO right now. The shared state outlives reboots
@@ -68,6 +79,8 @@ pub struct Observation {
     helper_running: bool,
     device_id: Option<String>,
     playing: bool,
+    /// What the Windows volume of the device does to sound. Nothing when it is muted.
+    volume_db: Option<f32>,
 }
 
 impl Observation {
@@ -77,13 +90,43 @@ impl Observation {
             helper: HelperStatus::load(&WindowsRegistry),
             helper_running: helper::is_running(),
             playing: device_id.as_deref().is_some_and(|id| is_playing(id).unwrap_or(false)),
+            volume_db: device_id.as_deref().and_then(|id| volume_db(id).ok().flatten()),
             device_id,
         }
     }
 }
 
+/// What the mixer has to bring about.
+pub struct Wishes {
+    /// The device in use, as Windows calls it.
+    pub device_id: Option<String>,
+    /// Level of all programs without one of their own.
+    pub everything: f32,
+    pub own: BTreeMap<String, f32>,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct HearingView {
+    /// The device in use is worn on the head.
+    pub headphones: bool,
+    /// Share of what is safe, over the last seven days.
+    pub week: f32,
+    pub hours: f32,
+    pub protect: bool,
+    /// How much the sound is turned down for it, in whole dB.
+    pub eased_db: f32,
+}
+
 pub struct Booster {
     store: Store,
+    hearing: Hearing,
+    ease_db: f32,
+    device_id: Option<String>,
+    /// Highest level any program has for itself. The effect has to reach it.
+    loudest: Option<f32>,
+    /// Equalizer and tuning are left out for a moment, to compare.
+    flat: bool,
     shm: Option<ShmView>,
     paused: bool,
     /// The device Windows plays to.
@@ -97,9 +140,14 @@ pub struct Booster {
 }
 
 impl Booster {
-    pub fn open(settings_file: PathBuf) -> Self {
+    pub fn open(folder: PathBuf) -> Self {
         Self {
-            store: Store::open(settings_file),
+            store: Store::open(folder.join("settings.json")),
+            hearing: Hearing::open(folder.join("listening.json")),
+            ease_db: 0.0,
+            device_id: None,
+            loudest: None,
+            flat: false,
             shm: None,
             paused: false,
             output: None,
@@ -141,9 +189,24 @@ impl Booster {
     }
 
     fn hand_over(&self, output: &Output) {
-        let block = self.shared().and_then(|s| s.claim_output(output.id));
-        if let Some(block) = block {
-            block.settings.store(&self.store.get(&output.key, &output.name).to_params());
+        let Some(block) = self.shared().and_then(|s| s.claim_output(output.id)) else {
+            return;
+        };
+        let mut settings = self.store.get(&output.key, &output.name);
+        if self.output.as_ref().is_some_and(|o| o.id == output.id) {
+            settings.volume = settings.volume.max(self.loudest.unwrap_or(0.0));
+            settings.volume = shifted(settings.volume, self.ease_db);
+            if self.flat {
+                settings.tuning = None;
+                settings.equalizer.on = false;
+            }
+        }
+        block.settings.store(&settings.to_params());
+    }
+
+    fn hand_over_current(&self) {
+        if let Some(output) = &self.output {
+            self.hand_over(output);
         }
     }
 
@@ -160,12 +223,14 @@ impl Booster {
         self.helper_running = seen.helper_running;
         let id = seen.device_id.as_deref().and_then(OutputId::parse);
         let switched = id != self.output.as_ref().map(|o| o.id);
+        self.device_id = seen.device_id;
         if switched {
+            let before = self.output.take();
             self.output = id.and_then(|id| known_outputs().into_iter().find(|o| o.id == id));
-            if let Some(output) = &self.output {
-                self.hand_over(output);
-            }
+            self.loudest = None;
+            before.iter().chain(&self.output).for_each(|output| self.hand_over(output));
         }
+        self.look_after_hearing(seen.volume_db);
 
         if switched || !seen.playing || self.is_live() {
             self.missed_since = None;
@@ -189,11 +254,78 @@ impl Booster {
         switched
     }
 
+    /// Adds what was just heard, and eases the level if that is wanted and needed.
+    fn look_after_hearing(&mut self, volume_db: Option<f32>) {
+        let on_head = self.output.as_ref().is_some_and(|o| o.headphones);
+        let level = volume_db.filter(|_| on_head && self.is_live()).and_then(|volume| {
+            let block = self.shared()?.output(self.output.as_ref()?.id)?;
+            let loudness = f32::from_bits(block.output_lufs_bits.load(Ordering::Relaxed));
+            (loudness > -60.0).then(|| hearing::estimate_db(loudness, volume))
+        });
+        let today = today();
+        if let Some(level) = level {
+            self.hearing.listen(today, level);
+        }
+        let wanted = on_head && self.store.preferences().protect_hearing;
+        let ease = self.hearing.ease(today, wanted, level);
+        // Hardly anyone hears a tenth of a dB, so nothing smaller is worth a change.
+        if (ease - self.ease_db).abs() >= 0.1 || (ease == 0.0 && self.ease_db != 0.0) {
+            self.ease_db = ease;
+            self.hand_over_current();
+        }
+    }
+
+    pub fn hearing(&self) -> HearingView {
+        let (week, hours) = self.hearing.week(today());
+        HearingView {
+            headphones: self.output.as_ref().is_some_and(|o| o.headphones),
+            week: (week * 100.0).round() / 100.0,
+            hours: (hours * 10.0).round() / 10.0,
+            protect: self.store.preferences().protect_hearing,
+            eased_db: self.ease_db.round(),
+        }
+    }
+
+    pub fn wishes(&self) -> Wishes {
+        Wishes {
+            device_id: self.device_id.clone(),
+            everything: self.settings().volume,
+            own: self.store.programs().clone(),
+            paused: self.paused,
+        }
+    }
+
+    /// Told by the mixer, once everyone else is turned down for it.
+    pub fn set_loudest(&mut self, loudest: Option<f32>) {
+        if self.loudest != loudest {
+            self.loudest = loudest;
+            self.hand_over_current();
+        }
+    }
+
+    pub fn set_program(&mut self, id: &str, level: Option<f32>) {
+        self.store.set_program(id, level);
+    }
+
+    pub fn compare(&mut self, flat: bool) {
+        self.flat = flat;
+        self.hand_over_current();
+    }
+
+    pub fn curves(&self) -> &BTreeMap<String, Vec<Band>> {
+        self.store.curves()
+    }
+
+    pub fn set_curve(&mut self, name: &str, bands: Option<Vec<Band>>) {
+        self.store.set_curve(name, bands);
+    }
+
     /// Gives sound back the way it is, and keeps what was set.
     pub fn quit(&mut self) {
         if let Some(shared) = self.shared() {
             shared.app_is_here(false);
         }
+        self.hearing.save(today());
         let _ = self.store.save();
     }
 
