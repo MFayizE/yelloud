@@ -71,10 +71,13 @@ fn main() {
             updates::show_news,
         ])
         .setup(|app| {
+            #[cfg(any(debug_assertions, feature = "e2e-harness"))]
             let folder = std::env::var_os("YELLOUD_DATA_DIR")
                 .filter(|v| !v.is_empty())
                 .map(std::path::PathBuf::from)
                 .unwrap_or(app.path().data_dir()?.join("Yelloud"));
+            #[cfg(not(any(debug_assertions, feature = "e2e-harness")))]
+            let folder = app.path().data_dir()?.join("Yelloud");
             std::fs::create_dir_all(&folder)?;
             let mut booster = Booster::open(folder.clone());
             booster.tick(Observation::make());

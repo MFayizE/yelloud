@@ -166,10 +166,10 @@ pub fn install(app: &AppHandle) {
     tell(app, |v| (v.step, v.percent, v.later) = (Step::Loading, 0, false));
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut arrived = 0;
+        let mut arrived: u64 = 0;
         let progress = |bytes: usize, all: Option<u64>| {
-            arrived += bytes as u64;
-            let percent = (arrived * 100 / all.unwrap_or(u64::MAX).max(1)).min(100) as u8;
+            arrived = arrived.saturating_add(bytes as u64);
+            let percent = (arrived.saturating_mul(100) / all.unwrap_or(u64::MAX).max(1)).min(100) as u8;
             if shown(&app).percent != percent {
                 tell(&app, |v| v.percent = percent);
             }

@@ -69,18 +69,33 @@ fn description(path: &str) -> Option<String> {
         if size == 0 || GetFileVersionInfoW(path.as_ptr(), 0, size, info.as_mut_ptr().cast()) == 0 {
             return None;
         }
-        let query = |what: &str| -> Option<&[u16]> {
+        let query_bytes = |what: &str| -> Option<&[u8]> {
             let (mut at, mut length) = (std::ptr::null_mut(), 0);
             let what = wide(what);
             let ok = VerQueryValueW(info.as_ptr().cast(), what.as_ptr(), &mut at, &mut length);
             (ok != 0 && length > 0 && !at.is_null())
-                .then(|| std::slice::from_raw_parts(at as *const u16, length as usize))
+                .then(|| std::slice::from_raw_parts(at as *const u8, length as usize))
         };
-        // Language and character set. The length counts bytes here, so only the first pair is safe.
-        let language = query(r"\VarFileInfo\Translation")?;
-        let (language, charset) = (language[0], language[1]);
-        let text = query(&format!(r"\StringFileInfo\{language:04x}{charset:04x}\FileDescription"))?;
-        let text = String::from_utf16_lossy(text);
+        // Language and character set: VerQueryValueW returns byte length for Translation.
+        let trans = query_bytes(r"\VarFileInfo\Translation")?;
+        if trans.len() < 4 {
+            return None;
+        }
+        let language = u16::from_ne_bytes([trans[0], trans[1]]);
+        let charset = u16::from_ne_bytes([trans[2], trans[3]]);
+
+        let query_utf16 = |what: &str| -> Option<Vec<u16>> {
+            let (mut at, mut length) = (std::ptr::null_mut(), 0);
+            let what = wide(what);
+            let ok = VerQueryValueW(info.as_ptr().cast(), what.as_ptr(), &mut at, &mut length);
+            if ok == 0 || length == 0 || at.is_null() {
+                return None;
+            }
+            let ptr = at as *const u16;
+            Some((0..length as usize).map(|i| ptr.add(i).read_unaligned()).collect())
+        };
+        let text = query_utf16(&format!(r"\StringFileInfo\{language:04x}{charset:04x}\FileDescription"))?;
+        let text = String::from_utf16_lossy(&text);
         let text = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
         (!text.is_empty()).then(|| text.to_string())
     }
