@@ -7,14 +7,11 @@ use crate::scale::step;
 use crate::settings::{Appearance, Band, DeviceSettings, Equalizer, Sound};
 use crate::status::StatusLine;
 use crate::updates::{self, UpdateView};
-use crate::{autostart, panes, shortcuts, tray};
+use crate::{autostart, panes, platform, shortcuts, tray};
 use yelloud_endpoints::helper::{self, Command};
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
-use windows_sys::core::{w, PCWSTR};
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct View {
@@ -309,16 +306,10 @@ pub fn solve(app: AppHandle) {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
-    run(w!("runas"), &exe.with_file_name("yelloud-helper.exe").to_string_lossy(), w!("install"));
+    platform::run_elevated(&exe.with_file_name("yelloud-helper.exe").to_string_lossy(), "install");
 }
 
 /// Opens a page in the browser.
 pub fn open(address: &str, end: &str) {
-    run(w!("open"), &format!("{address}{end}"), std::ptr::null());
-}
-
-fn run(how: PCWSTR, what: &str, with: PCWSTR) {
-    let what: Vec<u16> = what.encode_utf16().chain([0]).collect();
-    let none = std::ptr::null();
-    unsafe { ShellExecuteW(std::ptr::null_mut(), how, what.as_ptr(), with, none, SW_SHOWNORMAL) };
+    platform::open_url(&format!("{address}{end}"));
 }

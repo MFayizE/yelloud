@@ -2,6 +2,7 @@
 //! takes far more memory than the rest of the app, so neither exists without need. The small one
 //! is prepared as soon as the pointer gets near the icon, and kept for a while after its last use.
 
+use crate::platform;
 use crate::settings::Appearance;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -10,8 +11,6 @@ use tauri::{
     AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Rect, Theme, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
 
 pub const MAIN: &str = "main";
 pub const POPUP: &str = "popup";
@@ -200,9 +199,7 @@ pub fn hide_popup(app: &AppHandle) {
         let _ = window.hide();
         // The framework does not know about a popup that was shown by `glance`, so its own way of
         // hiding does nothing then.
-        if let Ok(handle) = window.hwnd() {
-            unsafe { ShowWindow(handle.0 as HWND, SW_HIDE) };
-        }
+        platform::hide_window(&window);
         popup(app, |p| (p.used_at, p.glance_until) = (Some(Instant::now()), None));
     }
 }
@@ -271,9 +268,7 @@ pub fn glance(app: &AppHandle) {
     let already_shown = popup(app, |p| p.glance_until.replace(until).is_some());
     if !visible {
         move_to_icon(app, &window);
-        if let Ok(handle) = window.hwnd() {
-            unsafe { ShowWindow(handle.0 as HWND, SW_SHOWNOACTIVATE) };
-        }
+        platform::show_window_no_activate(&window);
     }
     if !already_shown {
         let app = app.clone();
