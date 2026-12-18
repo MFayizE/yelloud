@@ -9,8 +9,10 @@ use std::sync::atomic::Ordering;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::{
-    IAudioClient, IAudioRenderClient, AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX,
+    IAudioClient, IAudioRenderClient, AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
+use windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
+use windows::Win32::Media::Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT};
 use windows::Win32::System::Com::{CoTaskMemFree, CLSCTX_ALL};
 
 /// About -180 dBFS: far below what any converter can output even after the largest boost, but not
@@ -35,6 +37,22 @@ struct Player {
     frames: u32,
     channels: usize,
     bytes_per_frame: usize,
+    is_float: bool,
+}
+
+unsafe fn is_ieee_float(format: *const WAVEFORMATEX) -> bool {
+    let wf = *format;
+    if wf.wFormatTag as u32 == WAVE_FORMAT_IEEE_FLOAT && wf.wBitsPerSample == 32 {
+        return true;
+    }
+    if wf.wFormatTag as u32 == WAVE_FORMAT_EXTENSIBLE
+        && wf.cbSize >= 22
+        && wf.wBitsPerSample == 32
+    {
+        let ext = &*(format as *const WAVEFORMATEXTENSIBLE);
+        return std::ptr::addr_of!(ext.SubFormat).read_unaligned() == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+    }
+    false
 }
 
 impl Player {
@@ -43,6 +61,7 @@ impl Player {
             let client: IAudioClient = get_device_by_id(device_id)?.Activate(CLSCTX_ALL, None)?;
             let format = client.GetMixFormat()?;
             let WAVEFORMATEX { nChannels, nBlockAlign, .. } = *format;
+            let is_float = is_ieee_float(format);
             let started = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 2_000_000, 0, format, None);
             CoTaskMemFree(Some(format as *const _));
             started?;
@@ -52,6 +71,7 @@ impl Player {
                 client,
                 channels: nChannels as usize,
                 bytes_per_frame: nBlockAlign as usize,
+                is_float,
             };
             player.fill()?;
             player.client.Start()?;
@@ -61,13 +81,13 @@ impl Player {
 
     fn fill(&self) -> windows::core::Result<()> {
         unsafe {
-            let free = self.frames - self.client.GetCurrentPadding()?;
+            let free = self.frames.saturating_sub(self.client.GetCurrentPadding()?);
             if free == 0 {
                 return Ok(());
             }
             let buffer = self.render.GetBuffer(free)?;
             let frames = free as usize;
-            if self.bytes_per_frame == self.channels * 4 {
+            if self.is_float && self.bytes_per_frame == self.channels * 4 {
                 let samples =
                     std::slice::from_raw_parts_mut(buffer as *mut f32, frames * self.channels);
                 for (i, s) in samples.iter_mut().enumerate() {

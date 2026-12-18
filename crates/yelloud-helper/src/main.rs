@@ -8,6 +8,7 @@
 //! - `test`: silently checks the connected devices. Changes nothing and needs no rights.
 //! - `status`: prints the current state as JSON.
 
+mod acl;
 mod audio;
 mod crashes;
 mod keeper;
@@ -20,7 +21,7 @@ use clap::{Parser, Subcommand};
 use keeper::{Keeper, Mode};
 use yelloud_endpoints::helper::{self, DeviceState, HelperStatus};
 use yelloud_endpoints::{restart_audio_service, system32_exe, Attacher, WindowsRegistry};
-use yelloud_shm::{OutputId, ShmView, SHM_DIR};
+use yelloud_shm::{OutputId, ShmView, SHM_DIR, SHM_PATH};
 use yelloud_engine::selftest::{probe, render_device_id, Probe};
 use serde::Serialize;
 use std::error::Error;
@@ -54,6 +55,11 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(
+            windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+    }
     let result = match Cli::parse().cmd {
         Cmd::Install { dll_path } => install(dll_path),
         Cmd::Uninstall => uninstall(),
@@ -91,9 +97,11 @@ fn find_dll(given: Option<PathBuf>) -> Result<PathBuf> {
     Ok(std::path::absolute(dll)?)
 }
 
-fn grant(path: &Path, rights: &[&str]) -> Result<()> {
+fn grant_read_only(path: &Path, rights: &[&str]) -> Result<()> {
+    acl::ensure_regular_file(path)?;
     let done = Command::new(system32_exe("icacls.exe"))
         .arg(path)
+        .arg("/L")
         .arg("/grant")
         .args(rights)
         .arg("/Q")
@@ -108,15 +116,10 @@ fn grant(path: &Path, rights: &[&str]) -> Result<()> {
 /// The audio engine runs as LOCAL SERVICE and shares a small state file with the app.
 fn prepare_shared_state(dll: &Path) -> Result<()> {
     let dir = Path::new(SHM_DIR);
-    std::fs::create_dir_all(dir)?;
-    // Anyone may create folders in ProgramData. A link there would open up whatever it points to.
-    if dir.symlink_metadata()?.file_type().is_symlink() {
-        return Err(format!("{SHM_DIR} is a link to another folder. Remove it and try again.").into());
-    }
-    // LOCAL SERVICE, Users, all app packages
-    grant(dir, &["*S-1-5-19:(OI)(CI)M", "*S-1-5-32-545:(OI)(CI)M", "*S-1-15-2-1:(OI)(CI)M"])?;
-    grant(dll, &["*S-1-5-19:RX", "*S-1-5-32-545:RX", "*S-1-15-2-1:RX"])?;
+    acl::lock_shared_state_dir(dir)?;
+    grant_read_only(dll, &["*S-1-5-19:RX", "*S-1-5-32-545:RX", "*S-1-15-2-1:RX"])?;
     ShmView::open(true).ok_or("could not create the shared state file")?;
+    acl::lock_shared_state_file(Path::new(SHM_PATH))?;
     Ok(())
 }
 
@@ -167,6 +170,9 @@ fn uninstall() -> Result<bool> {
         let _ = std::fs::remove_file(log);
     }
     let clean = remove(Attacher::new(WindowsRegistry))?;
+    if let Err(e) = acl::remove_shared_state_dir(Path::new(SHM_DIR)) {
+        println!("could not clean up {SHM_DIR}: {e}");
+    }
     if clean {
         println!("Every playback device is back the way it was.");
     }
@@ -226,7 +232,7 @@ struct Status {
 
 fn status() -> Result<()> {
     let attacher = Attacher::new(WindowsRegistry);
-    let shm = ShmView::open(false);
+    let shm = ShmView::open_readonly();
     let devices = attacher.endpoints().into_iter().map(|e| {
         let output = shm
             .as_ref()

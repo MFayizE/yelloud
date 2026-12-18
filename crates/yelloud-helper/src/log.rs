@@ -3,7 +3,9 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
+use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
 const MAX_BYTES: u64 = 256 * 1024;
@@ -17,9 +19,12 @@ pub struct Log(Option<File>);
 impl Log {
     pub fn open() -> Self {
         let file = path().and_then(|path| {
+            if path.symlink_metadata().ok().is_some_and(|m| m.file_type().is_symlink()) {
+                return None;
+            }
             let full = path.metadata().is_ok_and(|m| m.len() > MAX_BYTES);
             let mut how = OpenOptions::new();
-            how.create(true);
+            how.create(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
             if full { how.write(true).truncate(true) } else { how.append(true) };
             how.open(path).ok()
         });

@@ -35,16 +35,16 @@
   DetailPrint "Putting your playback devices back the way they were. Sound stops for a few seconds..."
   nsExec::ExecToLog '"$INSTDIR\yelloud-helper.exe" uninstall'
   Pop $0
+  ${If} $0 != 0
+    DetailPrint "Warning: yelloud-helper uninstall returned exit code $0."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Yelloud could not restore every playback device automatically (exit code $0). Click $\"Show details$\" to see why." /SD IDOK
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
-    ; What the app and the audio engine shared. Anyone may write to that folder, so nothing in it is
-    ; deleted that did not come from us.
-    SetShellVarContext all
-    Delete "$APPDATA\Yelloud\state.shm"
-    Delete "$APPDATA\Yelloud\apo.log"
-    RMDir "$APPDATA\Yelloud"
+    ; Shared state under C:\ProgramData\Yelloud is cleaned up safely by `yelloud-helper.exe uninstall`
+    ; using handle-based reparse checks rather than elevated NSIS Delete.
     ${If} $DeleteAppDataCheckboxState = 1
       SetShellVarContext current
       RMDir /r "$APPDATA\Yelloud"
