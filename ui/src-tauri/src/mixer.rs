@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -98,17 +98,12 @@ fn next_step(now: f32, last: Option<f32>, original: Option<f32>, factor: f32) ->
     }
 }
 
-/// Held while volumes are changed. Nothing else may happen meanwhile, least of all waiting for a
-/// window. True once the app is ending, after which everything stays as it was given back.
-static ENDED: Mutex<bool> = Mutex::new(false);
-
-fn working() -> MutexGuard<'static, bool> {
-    ENDED.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 pub struct Mixer {
     wake: Sender<()>,
     ledger: PathBuf,
+    /// Held while volumes are changed. True once the app is ending, after which everything stays as
+    /// it was given back.
+    ended: Arc<Mutex<bool>>,
 }
 
 /// A program appeared, or a level changed.
@@ -120,12 +115,14 @@ pub fn look(app: &AppHandle) {
 
 pub fn start(app: &AppHandle, ledger: PathBuf) {
     let (wake, woken) = std::sync::mpsc::channel();
-    app.manage(Mixer { wake: wake.clone(), ledger: ledger.clone() });
+    let ended = Arc::new(Mutex::new(false));
+    app.manage(Mixer { wake: wake.clone(), ledger: ledger.clone(), ended: Arc::clone(&ended) });
     let app = app.clone();
     std::thread::spawn(move || {
         let _com = ComGuard::init_mta();
         let ledger = Ledger::open(ledger);
-        Desk { app, ledger, last: HashMap::new(), open: None, engine: 0.0, wake }.run(&woken);
+        Desk { app, ledger, last: HashMap::new(), open: None, engine: 0.0, wake, ended }
+            .run(&woken);
     });
 }
 
@@ -134,7 +131,7 @@ pub fn stop(app: &AppHandle) {
     let Some(mixer) = app.try_state::<Mixer>() else { return };
     let device = view::booster(app).wishes().device_id;
     let path = mixer.ledger.clone();
-    *working() = true;
+    *mixer.ended.lock().unwrap_or_else(|e| e.into_inner()) = true;
     let give_back = move || {
         let _com = ComGuard::init_mta();
         let sessions = Sessions::open(&device?, || {}).ok()?;
@@ -164,6 +161,7 @@ struct Desk {
     /// Level the effect runs at.
     engine: f32,
     wake: Sender<()>,
+    ended: Arc<Mutex<bool>>,
 }
 
 impl Desk {
@@ -183,7 +181,8 @@ impl Desk {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             let apps = {
-                let ended = working();
+                let ended_lock = Arc::clone(&self.ended);
+                let ended = ended_lock.lock().unwrap_or_else(|e| e.into_inner());
                 if *ended {
                     return;
                 }
