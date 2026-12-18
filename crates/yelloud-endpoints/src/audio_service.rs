@@ -12,8 +12,18 @@ const AUDIO_SERVICE: &str = "Audiosrv";
 
 /// Full path to a Windows System32 executable so an elevated process never picks up a shadowed binary.
 pub fn system32_exe(name: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    PathBuf::from(root).join("System32").join(name)
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buf = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    let dir = if len > 0 && len < buf.len() {
+        PathBuf::from(OsString::from_wide(&buf[..len]))
+    } else {
+        PathBuf::from(r"C:\Windows\System32")
+    };
+    dir.join(name)
 }
 
 fn net(verb: &str, extra: &[&str]) -> io::Result<()> {

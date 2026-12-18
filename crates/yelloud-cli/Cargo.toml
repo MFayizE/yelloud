@@ -3,6 +3,7 @@ name = "yelloud-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "Offline WAV processor, signal generator, and DSP verification benchmark"
 
 [dependencies]

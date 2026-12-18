@@ -50,7 +50,7 @@ struct Ledger {
 
 impl Ledger {
     fn open(path: PathBuf) -> Self {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = crate::settings::read_limited(&path).unwrap_or_default();
         Self { path, originals: serde_json::from_str(&text).unwrap_or_default() }
     }
 
@@ -67,7 +67,7 @@ impl Ledger {
             Some(v) => self.originals.0.insert(key.into(), v),
             None => self.originals.0.remove(key),
         };
-        std::fs::write(&self.path, serde_json::to_string_pretty(&self.originals)?)
+        crate::settings::write_atomic(&self.path, &serde_json::to_string_pretty(&self.originals)?)
     }
 }
 

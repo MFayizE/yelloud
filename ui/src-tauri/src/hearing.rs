@@ -42,7 +42,7 @@ pub fn estimate_db(loudness: f32, volume_db: f32) -> f32 {
 
 impl Hearing {
     pub fn open(path: PathBuf) -> Self {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = crate::settings::read_limited(&path).unwrap_or_default();
         Self { days: serde_json::from_str(&text).unwrap_or_default(), path, ..Default::default() }
     }
 
@@ -66,7 +66,7 @@ impl Hearing {
         }
         self.days.retain(|day, _| day + 7 > today);
         if let Ok(text) = serde_json::to_string(&self.days) {
-            let _ = std::fs::write(&self.path, text);
+            let _ = crate::settings::write_atomic(&self.path, &text);
         }
         self.unsaved = 0;
     }

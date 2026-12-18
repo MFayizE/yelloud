@@ -10,7 +10,7 @@ all-features = false
 
 [advisories]
 version = 2
-yanked = "warn"
+yanked = "deny"
 ignore = []
 
 [licenses]
@@ -35,7 +35,8 @@ allow = [
 
 [bans]
 multiple-versions = "allow"
-wildcards = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
 highlight = "all"
 deny = []
 

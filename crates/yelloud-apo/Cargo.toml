@@ -3,6 +3,7 @@ name = "yelloud-apo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 authors.workspace = true
 description = "Native Windows COM Audio Processing Object (APO) DLL for system-wide boosting in audiodg.exe"
 

@@ -26,10 +26,10 @@ pub fn linear_to_db(linear: f32) -> f32 {
     }
 }
 
-/// Prevent IEEE-754 subnormal/denormal slowdowns in recursive filter states.
+/// Prevent IEEE-754 subnormal/denormal slowdowns and NaN/Inf poisoning in recursive filter states.
 #[inline]
 pub fn flush_denormal_f64(x: f64) -> f64 {
-    if x.abs() < 1.0e-24 {
+    if !x.is_finite() || x.abs() < 1.0e-24 {
         0.0
     } else {
         x

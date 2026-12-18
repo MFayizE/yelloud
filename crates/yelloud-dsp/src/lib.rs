@@ -249,7 +249,11 @@ pub struct BoosterEngine {
 impl BoosterEngine {
     /// Allocates, so not to be called while processing.
     pub fn new(sample_rate: f64, channels: usize) -> Self {
-        let sr = sample_rate.max(8000.0);
+        let sr = if sample_rate.is_finite() {
+            sample_rate.clamp(8000.0, 384_000.0)
+        } else {
+            48_000.0
+        };
         let layout = Layout::new(channels);
         let mut engine = Self {
             sample_rate: sr,
@@ -326,13 +330,24 @@ impl BoosterEngine {
     /// Processes one sample of every channel in place.
     #[inline]
     pub fn process_frame(&mut self, frame: &mut [f32]) {
+        for x in frame.iter_mut() {
+            if !x.is_finite() {
+                *x = 0.0;
+            }
+        }
         self.input_meter.push(frame);
         self.equalizer.process(frame);
+        // Keep intermediate signal well below sqrt(f32::MAX) so stacked EQ bands cannot overflow
+        // `x * x` to Inf in NightMode / MultibandCompressor.
+        for x in frame.iter_mut() {
+            *x = if x.is_finite() { x.clamp(-1.0e6, 1.0e6) } else { 0.0 };
+        }
         self.night.process(frame);
         self.boost.process(frame, self.layout);
         let gain = self.gain.next();
         for x in frame.iter_mut() {
-            *x *= gain;
+            let y = *x * gain;
+            *x = if y.is_finite() { y.clamp(-1.0e6, 1.0e6) } else { 0.0 };
         }
         self.limiter.process(frame);
         self.output_meter.push(frame);
@@ -356,5 +371,51 @@ impl BoosterEngine {
             limiter_gr_db: self.limiter.gain_reduction_db(),
             volume_percent: self.params.volume_percent,
         }
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+    use crate::equalizer::EqKind;
+
+    #[test]
+    fn stacked_max_eq_and_non_finite_samples_stay_finite_and_bounded() {
+        let mut engine = BoosterEngine::new(48_000.0, 2);
+        let mut params = BoosterParams {
+            volume_percent: 500.0,
+            night: true,
+            preamp_db: 12.0,
+            ceiling_dbtp: -0.05,
+            ..BoosterParams::default()
+        };
+        params.bands.fill(EqBand { kind: EqKind::Bell, freq_hz: 1000.0, gain_db: 30.0, q: 20.0 });
+        engine.apply_params(params);
+
+        let mut buf = [0.0_f32; 2048];
+        for (i, frame) in buf.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let s = if i == 10 {
+                f32::NAN
+            } else if i == 11 {
+                f32::INFINITY
+            } else {
+                0.5 * libm::sinf(2.0 * core::f32::consts::PI * 1000.0 * i as f32 / 48_000.0)
+            };
+            frame[0] = s;
+            frame[1] = -s;
+        }
+        engine.process(&mut buf);
+        for &x in &buf {
+            assert!(x.is_finite(), "output sample became non-finite: {x}");
+            assert!(x.abs() <= 1.0, "output sample exceeded full scale: {x}");
+        }
+    }
+
+    #[test]
+    fn extreme_sample_rate_is_clamped_without_oom() {
+        let engine = BoosterEngine::new(f64::from(u32::MAX), 2);
+        assert!(engine.latency_samples() < 10_000);
+        let nan_engine = BoosterEngine::new(f64::NAN, 2);
+        assert!(nan_engine.latency_samples() < 10_000);
     }
 }

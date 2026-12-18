@@ -3,6 +3,7 @@ name = "yelloud-helper"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 authors.workspace = true
 description = "Attaches the Yelloud APO to Windows audio, keeps it working, and removes it"
 
@@ -23,7 +24,11 @@ version = "0.61"
 features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_EventLog",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

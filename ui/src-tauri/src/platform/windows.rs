@@ -23,8 +23,15 @@ fn shell_execute(verb: PCWSTR, target: &str, args: PCWSTR) {
     }
 }
 
-/// Opens a URL in the user's default browser.
+fn is_safe_https_url(url: &str) -> bool {
+    url.starts_with("https://") && !url.chars().any(char::is_control)
+}
+
+/// Opens an HTTPS URL in the user's default browser. Non-HTTPS schemes are rejected.
 pub fn open_url(url: &str) {
+    if !is_safe_https_url(url) {
+        return;
+    }
     shell_execute(w!("open"), url, std::ptr::null());
 }
 
@@ -80,5 +87,19 @@ pub fn set_autostart(on: bool, flag: &str) -> io::Result<()> {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_safe_https_url;
+
+    #[test]
+    fn open_url_only_allows_https_without_control_chars() {
+        assert!(is_safe_https_url("https://github.com/MFayizE/yelloud/releases/tag/v1.0.3"));
+        assert!(!is_safe_https_url("http://example.com"));
+        assert!(!is_safe_https_url("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_safe_https_url("javascript:alert(1)"));
+        assert!(!is_safe_https_url("https://example.com/\r\ncalc.exe"));
     }
 }

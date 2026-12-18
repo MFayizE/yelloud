@@ -216,7 +216,7 @@ fn grant_administrators(key: &str) -> io::Result<()> {
                 None,
             ));
             let _ = LocalFree(HLOCAL(merged as *mut _));
-            let _ = SetNamedSecurityInfoW(
+            if let Err(err) = check(SetNamedSecurityInfoW(
                 object,
                 SE_REGISTRY_KEY,
                 OWNER_SECURITY_INFORMATION,
@@ -224,7 +224,9 @@ fn grant_administrators(key: &str) -> io::Result<()> {
                 PSID::default(),
                 None,
                 None,
-            );
+            )) {
+                eprintln!("yelloud-endpoints: could not restore registry key owner: {err}");
+            }
             applied
         });
 

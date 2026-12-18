@@ -123,13 +123,17 @@ impl TruePeakLimiter {
 
     #[inline]
     pub fn process(&mut self, frame: &mut [f32]) {
-        let peak = self.estimator.push(frame);
+        let raw_peak = self.estimator.push(frame);
+        let peak = if raw_peak.is_finite() { raw_peak } else { 0.0 };
         let window_peak = self.window_peak(peak);
 
         let slot = &mut self.delay[self.write_idx * self.channels..][..self.channels];
         let mut delayed_peak = 0.0_f32;
         for (x, stored) in frame.iter_mut().zip(slot) {
             core::mem::swap(x, stored);
+            if !x.is_finite() {
+                *x = 0.0;
+            }
             delayed_peak = delayed_peak.max(libm::fabsf(*x));
         }
         self.write_idx += 1;
@@ -160,11 +164,13 @@ impl TruePeakLimiter {
         // Mathematical ceiling guard on the delayed output sample
         let gain = 1.0 - self.reduction;
         self.applied_gain = match self.ceiling {
+            Some(_) if !delayed_peak.is_finite() => 0.0,
             Some(ceiling) if delayed_peak * gain > ceiling => ceiling / delayed_peak,
             _ => gain,
         };
         for x in frame {
-            *x *= self.applied_gain;
+            let y = *x * self.applied_gain;
+            *x = if y.is_finite() { y } else { 0.0 };
         }
     }
 }

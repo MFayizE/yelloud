@@ -12,7 +12,7 @@ const host = /^host: (.+)$/m.exec(execFileSync("rustc", ["-vV"], { encoding: "ut
 const target = process.env.TAURI_ENV_TARGET_TRIPLE || process.argv[2] || host;
 const cross = target !== host;
 
-const args = ["build", "--release", "-p", "yelloud-apo", "-p", "yelloud-helper"];
+const args = ["build", "--release", "--locked", "-p", "yelloud-apo", "-p", "yelloud-helper"];
 if (cross) args.push("--target", target);
 execFileSync("cargo", args, { cwd: root, stdio: "inherit" });
 

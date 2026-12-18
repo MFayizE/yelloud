@@ -223,7 +223,8 @@ pub fn set_tuning(app: AppHandle, id: Option<usize>) {
 
 #[tauri::command(async)]
 pub fn set_equalizer(app: AppHandle, equalizer: Equalizer) {
-    change(&app, |s| s.equalizer = equalizer);
+    let clean = equalizer.sanitized();
+    change(&app, |s| s.equalizer = clean);
 }
 
 /// Saves the present curve under a name.

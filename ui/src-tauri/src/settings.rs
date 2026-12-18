@@ -56,7 +56,46 @@ pub struct Band {
     pub q: f32,
 }
 
+const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_EQ_BANDS: usize = 10;
+const MAX_STORED_CURVES: usize = 64;
+const MAX_STORED_PROGRAMS: usize = 256;
+
+/// Reads a UTF-8 file up to `MAX_JSON_BYTES` so corrupted/oversized files cannot trigger OOM.
+pub fn read_limited(path: &std::path::Path) -> io::Result<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let mut text = String::new();
+    file.take(MAX_JSON_BYTES + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_JSON_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file exceeds size limit"));
+    }
+    Ok(text)
+}
+
+/// Writes `content` to a sibling temp file and atomically renames it into place.
+pub fn write_atomic(path: &std::path::Path, content: &str) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let draft = path.with_extension("new.json");
+    let mut file = std::fs::File::create(&draft)?;
+    std::io::Write::write_all(&mut file, content.as_bytes())?;
+    let _ = file.sync_all();
+    drop(file);
+    std::fs::rename(&draft, path)
+}
+
 impl Band {
+    pub fn sanitized(self) -> Self {
+        Self {
+            shape: self.shape,
+            hz: if self.hz.is_finite() { self.hz.clamp(20.0, 20_000.0) } else { 1000.0 },
+            db: if self.db.is_finite() { self.db.clamp(-30.0, 30.0) } else { 0.0 },
+            q: if self.q.is_finite() { self.q.clamp(0.1, 20.0) } else { 1.0 },
+        }
+    }
+
     fn to_engine(self) -> EqBand {
         EqBand {
             kind: match self.shape {
@@ -87,6 +126,15 @@ pub struct Tuning {
 pub struct Equalizer {
     pub on: bool,
     pub bands: Vec<Band>,
+}
+
+impl Equalizer {
+    pub fn sanitized(self) -> Self {
+        Self {
+            on: self.on,
+            bands: self.bands.into_iter().take(MAX_EQ_BANDS).map(Band::sanitized).collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -207,7 +255,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: PathBuf) -> Self {
-        let text = std::fs::read_to_string(&path);
+        let text = read_limited(&path);
         let is_new = matches!(&text, Err(e) if e.kind() == io::ErrorKind::NotFound);
         let contents = text.ok().and_then(|t| serde_json::from_str(&t).ok());
         if contents.is_none() && !is_new {
@@ -243,10 +291,24 @@ impl Store {
 
     /// `None` lets the program follow everything else again.
     pub fn set_program(&mut self, id: &str, level: Option<f32>) {
+        let id: String = id.chars().take(128).collect();
+        if id.is_empty() {
+            return;
+        }
         match level {
-            Some(level) => self.contents.programs.insert(id.into(), level.clamp(0.0, 500.0)),
-            None => self.contents.programs.remove(id),
-        };
+            Some(level) => {
+                if !self.contents.programs.contains_key(&id)
+                    && self.contents.programs.len() >= MAX_STORED_PROGRAMS
+                {
+                    return;
+                }
+                let level = if level.is_finite() { level.clamp(0.0, 500.0) } else { 100.0 };
+                self.contents.programs.insert(id, level);
+            }
+            None => {
+                self.contents.programs.remove(&id);
+            }
+        }
         self.unsaved = true;
     }
 
@@ -256,10 +318,25 @@ impl Store {
 
     /// `None` deletes it.
     pub fn set_curve(&mut self, name: &str, bands: Option<Vec<Band>>) {
+        let name: String = name.trim().chars().take(40).collect();
+        if name.is_empty() {
+            return;
+        }
         match bands {
-            Some(bands) => self.contents.curves.insert(name.into(), bands),
-            None => self.contents.curves.remove(name),
-        };
+            Some(bands) => {
+                if !self.contents.curves.contains_key(&name)
+                    && self.contents.curves.len() >= MAX_STORED_CURVES
+                {
+                    return;
+                }
+                let clean: Vec<Band> =
+                    bands.into_iter().take(MAX_EQ_BANDS).map(Band::sanitized).collect();
+                self.contents.curves.insert(name, clean);
+            }
+            None => {
+                self.contents.curves.remove(&name);
+            }
+        }
         self.unsaved = true;
     }
 
@@ -279,12 +356,7 @@ impl Store {
             return Ok(());
         }
         self.contents.version = 1;
-        if let Some(folder) = self.path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let draft = self.path.with_extension("new.json");
-        std::fs::write(&draft, serde_json::to_string_pretty(&self.contents)?)?;
-        std::fs::rename(&draft, &self.path)?;
+        write_atomic(&self.path, &serde_json::to_string_pretty(&self.contents)?)?;
         self.unsaved = false;
         Ok(())
     }

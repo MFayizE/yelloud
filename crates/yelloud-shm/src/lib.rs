@@ -11,17 +11,19 @@ pub use settings::OutputSettings;
 use yelloud_dsp::BoosterParams;
 use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS, OPEN_EXISTING,
+    CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS,
+    OPEN_EXISTING,
 };
 use windows::Win32::System::Memory::{
-    CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-    MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
+    CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS, FILE_MAP_READ,
+    MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READONLY, PAGE_READWRITE,
 };
 
 pub const SHM_DIR: &str = r"C:\ProgramData\Yelloud";
@@ -115,7 +117,9 @@ pub struct ShmState {
     /// How far Windows got with loading the APO the last time, for any device.
     pub apo_stage: AtomicU32,
     /// The user wants sound to be boosted. Off means that everything passes through untouched.
-    boosting: AtomicBool,
+    /// Stored as a raw byte rather than `AtomicBool` so arbitrary bytes in shared memory can never
+    /// violate Rust's `bool` validity invariant.
+    boosting: AtomicU8,
     _pad: [u8; 3],
     /// Last sign of life of the app, in milliseconds since 1970.
     app_seen: AtomicU64,
@@ -128,7 +132,7 @@ const _: () = assert!(std::mem::size_of::<ShmState>() <= SHM_SIZE);
 impl ShmState {
     pub fn init_defaults(&self) {
         self.apo_stage.store(0, Ordering::Relaxed);
-        self.boosting.store(false, Ordering::Relaxed);
+        self.boosting.store(0, Ordering::Relaxed);
         self.app_seen.store(0, Ordering::Relaxed);
         self.outputs.iter().for_each(OutputState::clear);
         self.magic.store(SHM_MAGIC, Ordering::Release);
@@ -140,16 +144,18 @@ impl ShmState {
     }
 
     /// Waits briefly for any earlier slot in `0..limit` that has claimed `high` and is mid-init
-    /// (`id_low == 0`) to finish publishing `id_low` or clear itself.
+    /// (`id_low == 0`) to finish publishing `id_low` or clear itself. Uses a single shared deadline
+    /// across all slots so adversarial half-claimed slots cannot stall callers.
     fn wait_earlier_in_flight(&self, high: u64, low: u64, limit: usize) {
         if low == 0 {
             return;
         }
+        let mut deadline: Option<Instant> = None;
         for earlier in &self.outputs[..limit] {
             if earlier.id_high.load(Ordering::Acquire) == high
                 && earlier.id_low.load(Ordering::Acquire) == 0
             {
-                let deadline = Instant::now() + Duration::from_millis(100);
+                let limit_at = *deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(20));
                 let mut spins = 0u32;
                 while earlier.id_high.load(Ordering::Acquire) == high
                     && earlier.id_low.load(Ordering::Acquire) == 0
@@ -157,8 +163,8 @@ impl ShmState {
                     if spins < 64 {
                         std::hint::spin_loop();
                         spins += 1;
-                    } else if Instant::now() >= deadline {
-                        break;
+                    } else if Instant::now() >= limit_at {
+                        return;
                     } else {
                         std::thread::yield_now();
                     }
@@ -212,7 +218,7 @@ impl ShmState {
     /// To be called by the app at least every few seconds, as long as it runs. If it crashes, the
     /// boost must not stay on with nobody there to turn it down.
     pub fn app_is_here(&self, boosting: bool) {
-        self.boosting.store(boosting, Ordering::Relaxed);
+        self.boosting.store(u8::from(boosting), Ordering::Relaxed);
         self.app_seen.store(now_ms(), Ordering::Relaxed);
     }
 
@@ -221,7 +227,7 @@ impl ShmState {
     pub fn is_boosting(&self) -> bool {
         // The file outlives reboots, and clocks can be set back, so a time in the future is no
         // sign of life either.
-        self.boosting.load(Ordering::Relaxed)
+        self.boosting.load(Ordering::Relaxed) != 0
             && now_ms().abs_diff(self.app_seen.load(Ordering::Relaxed)) < ALIVE_FOR_MS
     }
 }
@@ -252,22 +258,43 @@ unsafe impl Sync for ShmView {}
 
 impl ShmView {
     /// Open existing shared state file (or create if `create == true`).
+    /// Rejects symlinks, junctions, directories, and hardlinked files.
     pub fn open(create: bool) -> Option<Self> {
+        Self::open_inner(create, false)
+    }
+
+    /// Open existing shared state file read-only (for status/stage inspection without write access).
+    pub fn open_readonly() -> Option<Self> {
+        Self::open_inner(false, true)
+    }
+
+    fn open_inner(create: bool, readonly: bool) -> Option<Self> {
         let path = state_path();
-        if !create && !Path::new(&path).exists() {
+        let file_path = Path::new(&path);
+        if let Some(parent) = file_path.parent() {
+            if parent.symlink_metadata().ok().is_some_and(|m| m.file_type().is_symlink()) {
+                return None;
+            }
+        }
+        if !create && !file_path.exists() {
             return None;
         }
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let disp = if create { OPEN_ALWAYS } else { OPEN_EXISTING };
+        let desired_access = if readonly {
+            FILE_GENERIC_READ.0
+        } else {
+            FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0
+        };
 
         unsafe {
             let file = CreateFileW(
                 PCWSTR(wide.as_ptr()),
-                FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                desired_access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,
                 disp,
-                FILE_ATTRIBUTE_NORMAL,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
                 None,
             )
             .ok()?;
@@ -275,16 +302,38 @@ impl ShmView {
                 return None;
             }
 
-            let mapping =
-                match CreateFileMappingW(file, None, PAGE_READWRITE, 0, SHM_SIZE as u32, None) {
-                    Ok(m) if !m.is_invalid() => m,
-                    _ => {
-                        let _ = CloseHandle(file);
-                        return None;
-                    }
-                };
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            if GetFileInformationByHandle(file, &mut info).is_err()
+                || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
+                || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0) != 0
+                || info.nNumberOfLinks > 1
+            {
+                let _ = CloseHandle(file);
+                return None;
+            }
+            if readonly {
+                let size = ((info.nFileSizeHigh as u64) << 32) | (info.nFileSizeLow as u64);
+                if size < SHM_SIZE as u64 {
+                    let _ = CloseHandle(file);
+                    return None;
+                }
+            }
 
-            let addr = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, SHM_SIZE);
+            let (protect, map_size, map_access) = if readonly {
+                (PAGE_READONLY, 0u32, FILE_MAP_READ)
+            } else {
+                (PAGE_READWRITE, SHM_SIZE as u32, FILE_MAP_ALL_ACCESS)
+            };
+
+            let mapping = match CreateFileMappingW(file, None, protect, 0, map_size, None) {
+                Ok(m) if !m.is_invalid() => m,
+                _ => {
+                    let _ = CloseHandle(file);
+                    return None;
+                }
+            };
+
+            let addr = MapViewOfFile(mapping, map_access, 0, 0, SHM_SIZE);
             let Some(ptr) = NonNull::new(addr.Value as *mut ShmState) else {
                 let _ = CloseHandle(mapping);
                 let _ = CloseHandle(file);
@@ -292,7 +341,7 @@ impl ShmView {
             };
 
             let view = Self { file, mapping, ptr };
-            if create && !view.state().is_valid() {
+            if create && !readonly && !view.state().is_valid() {
                 view.state().init_defaults();
             }
             Some(view)
@@ -436,5 +485,34 @@ mod tests {
         }
         drop(file);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn non_boolean_byte_in_boosting_is_safe() {
+        let state = blank();
+        state.init_defaults();
+        state.app_seen.store(now_ms(), Ordering::Relaxed);
+        state.boosting.store(0x42, Ordering::Relaxed);
+        assert!(state.is_boosting());
+        state.boosting.store(0, Ordering::Relaxed);
+        assert!(!state.is_boosting());
+    }
+
+    #[test]
+    fn wait_earlier_in_flight_is_bounded_across_many_slots() {
+        let state = blank();
+        state.init_defaults();
+        let high = 0xCAFE_u64;
+        for slot in &state.outputs[..30] {
+            slot.id_high.store(high, Ordering::Relaxed);
+            slot.id_low.store(0, Ordering::Relaxed);
+        }
+        let started = Instant::now();
+        let claimed = state.claim_output(OutputId((high as u128) << 64 | 1));
+        assert!(claimed.is_some());
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "shared deadline should prevent multi-second stalls across adversarial slots"
+        );
     }
 }

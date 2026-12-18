@@ -48,9 +48,16 @@ pub(crate) struct Backup {
 
 impl Backup {
     pub fn load(reg: &impl Registry) -> Self {
-        reg.get_str(PRODUCT_KEY, BACKUP_VALUE)
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+        let Some(json) = reg.get_str(PRODUCT_KEY, BACKUP_VALUE) else {
+            return Self::default();
+        };
+        match serde_json::from_str(&json) {
+            Ok(backup) => backup,
+            Err(err) => {
+                eprintln!("yelloud-endpoints: backup state could not be parsed: {err}");
+                Self::default()
+            }
+        }
     }
 
     pub fn save(&self, reg: &impl Registry) -> std::io::Result<()> {

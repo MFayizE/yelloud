@@ -302,9 +302,11 @@ impl<R: Registry + Clone, A: Audio> Keeper<R, A> {
         allowed
     }
 
-    /// Takes the booster out of every device.
+    /// Takes the booster out of every device and restores Windows' Protected Audio setting.
     pub fn stand_down(&mut self) -> Result<()> {
-        let failed = Attacher::new(self.reg.clone()).detach_all();
+        let mut attacher = Attacher::new(self.reg.clone());
+        let failed = attacher.detach_all();
+        let _ = attacher.restore_protected_audio();
         self.audio.restart()?;
         failed.into_iter().next().map_or(Ok(()), |(_, error)| Err(error))
     }

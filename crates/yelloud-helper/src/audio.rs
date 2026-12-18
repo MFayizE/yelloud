@@ -14,7 +14,7 @@ pub struct WindowsAudio;
 
 /// How far Windows got with loading the APO, or 0 if it never tried.
 pub fn load_stage() -> u32 {
-    ShmView::open(false)
+    ShmView::open_readonly()
         .filter(|v| v.state().is_valid())
         .map_or(0, |v| v.state().apo_stage.load(Ordering::Relaxed))
 }

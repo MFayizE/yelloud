@@ -51,12 +51,15 @@ struct Signals {
     check: Event,
 }
 
+const REPAIR_COOLDOWN: Duration = Duration::from_secs(60);
+
 struct Helper {
     keeper: Keeper<WindowsRegistry, WindowsAudio>,
     status: HelperStatus,
     saved: HelperStatus,
     log: Log,
     restarts: Vec<Instant>,
+    last_repair: Option<Instant>,
 }
 
 impl Helper {
@@ -68,6 +71,7 @@ impl Helper {
             status,
             log,
             restarts: Vec::new(),
+            last_repair: None,
         }
     }
 
@@ -162,7 +166,15 @@ impl Helper {
                 Some(0) => return Ok(()),
                 Some(1) => {
                     signals.repair.reset();
-                    next = Some(Mode::Now);
+                    let cooled_down =
+                        self.last_repair.is_none_or(|t| t.elapsed() >= REPAIR_COOLDOWN);
+                    if cooled_down && self.may_restart() {
+                        self.last_repair = Some(Instant::now());
+                        self.restarts.push(Instant::now());
+                        next = Some(Mode::Now);
+                    } else {
+                        self.log.line("ignoring rapid repair request (rate limited)");
+                    }
                 }
                 Some(2) => {
                     signals.check.reset();

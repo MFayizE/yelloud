@@ -205,6 +205,7 @@ pub fn hide_popup(app: &AppHandle) {
 }
 
 pub fn fit_popup(app: &AppHandle, height: f64) {
+    let height = if height.is_finite() { height.clamp(80.0, 1200.0) } else { 320.0 };
     if let Some(window) = app.get_webview_window(POPUP) {
         let _ = window.set_size(LogicalSize::new(POPUP_WIDTH, height));
         move_to_icon(app, &window);

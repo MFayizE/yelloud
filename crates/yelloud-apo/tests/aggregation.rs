@@ -207,3 +207,34 @@ fn settings_reach_the_audio() {
     assert!(measured_gain_db(&switched_off).abs() < 0.01, "the Windows switch must be obeyed");
     assert_eq!(output.heartbeat.load(Ordering::Relaxed), beats, "and not count as boosting");
 }
+
+#[test]
+fn com_security_boundary_checks() {
+    use windows::Win32::Foundation::S_FALSE;
+    use yelloud_apo::DllCanUnloadNow;
+
+    let factory = class_factory();
+    // Live IClassFactory must keep the DLL pinned against CoFreeUnusedLibraries.
+    assert_eq!(DllCanUnloadNow(), S_FALSE);
+
+    // Unmatched LockServer(FALSE) must not underflow server lock count.
+    unsafe {
+        factory.LockServer(false).unwrap();
+        assert_eq!(DllCanUnloadNow(), S_FALSE);
+        factory.LockServer(true).unwrap();
+        assert_eq!(DllCanUnloadNow(), S_FALSE);
+        factory.LockServer(false).unwrap();
+    }
+
+    // Null inner descriptor pointers must be rejected cleanly without dereferencing.
+    let outer = Outer::new();
+    outer.aggregate(&factory);
+    let apo: IAudioProcessingObject = outer.query();
+    let config: IAudioProcessingObjectConfiguration = outer.query();
+    unsafe {
+        apo.Initialize(&[]).unwrap();
+        let null_desc: *const windows::Win32::Media::Audio::Apo::APO_CONNECTION_DESCRIPTOR =
+            std::ptr::null();
+        assert!(config.LockForProcess(&[null_desc], &[null_desc]).is_err());
+    }
+}

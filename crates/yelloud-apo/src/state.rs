@@ -9,13 +9,11 @@ use yelloud_shm::{OutputId, OutputState, ShmView, STAGE_PROCESSING};
 pub(crate) const TAIL_SECONDS: usize = 6;
 
 pub(crate) struct ApoState {
-    pub(crate) initialized: bool,
-    pub(crate) locked: bool,
     pub(crate) sample_rate: f64,
     pub(crate) channels: usize,
+    pub(crate) max_frames: usize,
     pub(crate) engine: Option<BoosterEngine>,
     pub(crate) shm: Option<ShmView>,
-    pub(crate) shm_retry_counter: u32,
     pub(crate) output: OutputId,
     /// Pass sound through untouched, and do not report it as boosted.
     pub(crate) switched_off: bool,
@@ -27,13 +25,11 @@ pub(crate) struct ApoState {
 impl Default for ApoState {
     fn default() -> Self {
         Self {
-            initialized: false,
-            locked: false,
             sample_rate: 48_000.0,
             channels: 2,
+            max_frames: 0,
             engine: None,
             shm: ShmView::open(false),
-            shm_retry_counter: 0,
             output: OutputId::UNKNOWN,
             switched_off: false,
             applied: None,
@@ -80,16 +76,8 @@ impl ApoState {
     }
 
     /// Runs real-time DSP (unless asleep) and publishes meters + heartbeat to shared memory.
+    /// Does not perform file I/O or slot claiming on the real-time audio thread.
     pub(crate) fn process_and_publish(&mut self, buffer: &mut [f32], asleep: bool) {
-        // Lazily retry opening shared state if installer created it after audiodg started.
-        if self.shm.is_none() {
-            self.shm_retry_counter = self.shm_retry_counter.wrapping_add(1);
-            if self.shm_retry_counter.is_multiple_of(100) {
-                self.shm = ShmView::open(false);
-                self.claim_output(6);
-            }
-        }
-
         if !asleep {
             self.refresh_params();
             if let Some(engine) = self.engine.as_mut() {

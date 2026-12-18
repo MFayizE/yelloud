@@ -76,6 +76,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn validate_wav_spec(spec: WavSpec) -> Result<(), Box<dyn std::error::Error>> {
+    if spec.channels != 1 && spec.channels != 2 {
+        return Err("Only mono (1ch) and stereo (2ch) WAV files are supported".into());
+    }
+    if !(8_000..=384_000).contains(&spec.sample_rate) {
+        return Err(
+            format!("Unsupported sample rate {} Hz (expected 8000..=384000)", spec.sample_rate)
+                .into(),
+        );
+    }
+    match spec.sample_format {
+        SampleFormat::Float if spec.bits_per_sample == 32 => Ok(()),
+        SampleFormat::Int if matches!(spec.bits_per_sample, 8 | 16 | 24 | 32) => Ok(()),
+        _ => Err(format!(
+            "Unsupported WAV sample format {:?} ({} bits)",
+            spec.sample_format, spec.bits_per_sample
+        )
+        .into()),
+    }
+}
+
 fn run_process(
     input: PathBuf,
     output: PathBuf,
@@ -85,27 +106,8 @@ fn run_process(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut reader = WavReader::open(&input)?;
     let spec = reader.spec();
+    validate_wav_spec(spec)?;
     let channels = spec.channels as usize;
-    if channels != 1 && channels != 2 {
-        return Err("Only mono (1ch) and stereo (2ch) WAV files are supported".into());
-    }
-
-    let raw_samples: Vec<f32> = match spec.sample_format {
-        SampleFormat::Float => reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?,
-        SampleFormat::Int => {
-            let max_val = (1_i64 << (spec.bits_per_sample - 1)) as f32;
-            reader
-                .samples::<i32>()
-                .map(|s| s.map(|v| (v as f32) / max_val))
-                .collect::<Result<Vec<_>, _>>()?
-        }
-    };
-
-    let mut stereo: Vec<f32> = if channels == 1 {
-        raw_samples.iter().flat_map(|&s| [s, s]).collect()
-    } else {
-        raw_samples
-    };
 
     let mut engine = BoosterEngine::new(spec.sample_rate as f64, 2);
     engine.apply_params(BoosterParams {
@@ -116,14 +118,6 @@ fn run_process(
         ..Default::default()
     });
 
-    let start = Instant::now();
-    engine.process(&mut stereo);
-    let elapsed = start.elapsed();
-
-    let meters = engine.meters();
-    let audio_secs = (stereo.len() / 2) as f64 / spec.sample_rate as f64;
-    let cpu_pct = (elapsed.as_secs_f64() / audio_secs) * 100.0;
-
     let out_spec = WavSpec {
         channels: 2,
         sample_rate: spec.sample_rate,
@@ -131,10 +125,69 @@ fn run_process(
         sample_format: SampleFormat::Float,
     };
     let mut writer = WavWriter::create(&output, out_spec)?;
-    for &s in &stereo {
-        writer.write_sample(s)?;
+
+    const CHUNK_FRAMES: usize = 4096;
+    let mut stereo_chunk = Vec::with_capacity(CHUNK_FRAMES * 2);
+    let mut total_frames: u64 = 0;
+    let mut dsp_elapsed = std::time::Duration::ZERO;
+
+    let mut flush_chunk = |chunk: &mut Vec<f32>| -> Result<(), Box<dyn std::error::Error>> {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        let t0 = Instant::now();
+        engine.process(chunk);
+        dsp_elapsed += t0.elapsed();
+        for &s in chunk.iter() {
+            writer.write_sample(s)?;
+        }
+        total_frames += (chunk.len() / 2) as u64;
+        chunk.clear();
+        Ok(())
+    };
+
+    match spec.sample_format {
+        SampleFormat::Float => {
+            let mut iter = reader.samples::<f32>();
+            while let Some(sample) = iter.next() {
+                let s0 = sample?;
+                if channels == 1 {
+                    stereo_chunk.push(s0);
+                    stereo_chunk.push(s0);
+                } else if let Some(s1) = iter.next() {
+                    stereo_chunk.push(s0);
+                    stereo_chunk.push(s1?);
+                }
+                if stereo_chunk.len() >= CHUNK_FRAMES * 2 {
+                    flush_chunk(&mut stereo_chunk)?;
+                }
+            }
+        }
+        SampleFormat::Int => {
+            let max_val = (1_i64 << (spec.bits_per_sample - 1)) as f32;
+            let mut iter = reader.samples::<i32>();
+            while let Some(sample) = iter.next() {
+                let s0 = (sample? as f32) / max_val;
+                if channels == 1 {
+                    stereo_chunk.push(s0);
+                    stereo_chunk.push(s0);
+                } else if let Some(s1) = iter.next() {
+                    stereo_chunk.push(s0);
+                    stereo_chunk.push((s1? as f32) / max_val);
+                }
+                if stereo_chunk.len() >= CHUNK_FRAMES * 2 {
+                    flush_chunk(&mut stereo_chunk)?;
+                }
+            }
+        }
     }
+    flush_chunk(&mut stereo_chunk)?;
     writer.finalize()?;
+
+    let meters = engine.meters();
+    let audio_secs = (total_frames as f64 / spec.sample_rate as f64).max(f64::EPSILON);
+    let elapsed = dsp_elapsed;
+    let cpu_pct = (elapsed.as_secs_f64() / audio_secs) * 100.0;
 
     println!("Processed {:.2}s audio in {:.2}ms ({:.3}% of 1 core)", audio_secs, elapsed.as_secs_f64() * 1000.0, cpu_pct);
     println!(
@@ -222,4 +275,25 @@ fn run_bench(volume: f32, preset: Preset) {
     println!("Quiet (-32 dBFS input) -> Output RMS: {:.1} dBFS", quiet_rms_db);
     println!("Silence (-68 dBFS input) -> Output RMS: {:.1} dBFS (noise gate check)", silence_rms_db);
     println!("Absolute Max Sample Peak across 10s: {:.2} dBFS (ceiling: -0.50 dBTP)", peak_db);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_wav_specs_are_rejected() {
+        let valid = WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
+        assert!(validate_wav_spec(valid).is_ok());
+        assert!(validate_wav_spec(WavSpec { sample_rate: 0, ..valid }).is_err());
+        assert!(validate_wav_spec(WavSpec { sample_rate: u32::MAX, ..valid }).is_err());
+        assert!(validate_wav_spec(WavSpec { bits_per_sample: 0, ..valid }).is_err());
+        assert!(validate_wav_spec(WavSpec { bits_per_sample: 64, ..valid }).is_err());
+        assert!(validate_wav_spec(WavSpec { channels: 8, ..valid }).is_err());
+    }
 }

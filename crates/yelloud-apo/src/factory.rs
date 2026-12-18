@@ -1,7 +1,7 @@
 //! COM `IClassFactory` implementation for `YelloudApo`.
 
 use crate::com::{inner_query_interface, inner_release, YelloudApo};
-use crate::{apo_log, fmt_guid, record_stage, ACTIVE_OBJECTS};
+use crate::{apo_log, fmt_guid, record_stage, ACTIVE_OBJECTS, SERVER_LOCKS};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::Ordering;
@@ -12,6 +12,19 @@ use windows_core::IUnknown;
 
 #[implement(IClassFactory)]
 pub(crate) struct ApoClassFactory;
+
+impl ApoClassFactory {
+    pub(crate) fn new() -> Self {
+        ACTIVE_OBJECTS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for ApoClassFactory {
+    fn drop(&mut self) {
+        ACTIVE_OBJECTS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 impl IClassFactory_Impl for ApoClassFactory_Impl {
     fn CreateInstance(
@@ -51,9 +64,11 @@ impl IClassFactory_Impl for ApoClassFactory_Impl {
 
     fn LockServer(&self, flock: BOOL) -> windows_core::Result<()> {
         if flock.as_bool() {
-            ACTIVE_OBJECTS.fetch_add(1, Ordering::SeqCst);
+            SERVER_LOCKS.fetch_add(1, Ordering::SeqCst);
         } else {
-            ACTIVE_OBJECTS.fetch_sub(1, Ordering::SeqCst);
+            let _ = SERVER_LOCKS.try_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
+                v.checked_sub(1)
+            });
         }
         Ok(())
     }
