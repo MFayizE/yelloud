@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+
+- Fixed in-app updater signatures so older installations (`v1.0.2` and earlier) can update automatically in one click.
+
 ## 1.0.3
 
 - Hardened permissions on the shared state folder and uninstaller cleanup so other accounts and sandboxed apps cannot tamper with Yelloud.
