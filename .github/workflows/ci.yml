@@ -350,7 +350,7 @@ jobs:
           cargo llvm-cov nextest --locked --target x86_64-pc-windows-msvc `
             -p yelloud-dsp -p yelloud-endpoints -p yelloud `
             --json --output-path coverage.json
-          cargo llvm-cov report --lcov --output-path lcov.info
+          cargo llvm-cov report --target x86_64-pc-windows-msvc --lcov --output-path lcov.info
           python scripts/coverage-summary.py coverage.json coverage-comment.md
           Get-Content coverage-comment.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
