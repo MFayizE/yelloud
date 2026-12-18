@@ -7,8 +7,9 @@ use crate::state::{ApoState, TAIL_SECONDS};
 use crate::{apo_log, fmt_guid, record_stage, ACTIVE_OBJECTS, YELLOUD_APO_CLSID};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
-use std::ptr::{copy_nonoverlapping, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
 use windows::core::{Interface, BSTR, GUID, HRESULT};
 use windows::Win32::Foundation::{E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, S_OK};
 use windows::Win32::Media::Audio::Apo::{
@@ -33,7 +34,23 @@ use yelloud_shm::{OutputId, ShmView};
 /// Every version of the initialization structure starts with these fields.
 unsafe fn init_fields<'a>(size: u32, data: *const u8) -> Option<&'a APOInitSystemEffects> {
     let complete = size as usize >= std::mem::size_of::<APOInitSystemEffects>();
-    (!data.is_null() && complete).then(|| &*(data as *const APOInitSystemEffects))
+    let aligned = (data as usize).is_multiple_of(std::mem::align_of::<APOInitSystemEffects>());
+    (!data.is_null() && complete && aligned).then(|| &*(data as *const APOInitSystemEffects))
+}
+
+fn format_is_supported(fmt: &UNCOMPRESSEDAUDIOFORMAT) -> bool {
+    fmt.guidFormatType == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+        && fmt.dwBytesPerSampleContainer == 4
+        && (1..=16).contains(&fmt.dwSamplesPerFrame)
+        && (8000.0..=384_000.0).contains(&fmt.fFramesPerSecond)
+}
+
+struct ProcessGuard<'a>(&'a AtomicBool);
+
+impl Drop for ProcessGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 /// The device this instance was created for.
@@ -80,6 +97,12 @@ pub(crate) struct YelloudApo {
     refs: AtomicU32,
     /// Not reference counted: an aggregated object must not hold a reference to its aggregator.
     outer: *mut c_void,
+    control_lock: Mutex<()>,
+    initialized: AtomicBool,
+    locked: AtomicBool,
+    channels: AtomicU32,
+    reset_requested: AtomicBool,
+    in_process: AtomicBool,
     inner: UnsafeCell<ApoState>,
 }
 
@@ -149,6 +172,12 @@ impl YelloudApo {
             effects: &EFFECTS_VTBL,
             refs: AtomicU32::new(1),
             outer: outer.map_or(null_mut(), |o| o.as_raw()),
+            control_lock: Mutex::new(()),
+            initialized: AtomicBool::new(false),
+            locked: AtomicBool::new(false),
+            channels: AtomicU32::new(2),
+            reset_requested: AtomicBool::new(false),
+            in_process: AtomicBool::new(false),
             inner: UnsafeCell::new(ApoState::default()),
         }));
         if outer.is_none() {
@@ -258,10 +287,7 @@ impl IAudioSystemEffects2_Impl for YelloudApo {
 
 impl IAudioProcessingObject_Impl for YelloudApo {
     fn Reset(&self) -> windows_core::Result<()> {
-        let st = unsafe { self.state_mut() };
-        if let Some(engine) = st.engine.as_mut() {
-            engine.reset();
-        }
+        self.reset_requested.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -312,8 +338,11 @@ impl IAudioProcessingObject_Impl for YelloudApo {
     fn Initialize(&self, cbdatasize: u32, pbydata: *const u8) -> windows_core::Result<()> {
         record_stage(4);
         apo_log(&format!("Initialize: cbdatasize={cbdatasize}"));
+        let _guard = self.control_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.locked.load(Ordering::Acquire) {
+            return Err(APOERR_APO_LOCKED.into());
+        }
         let st = unsafe { self.state_mut() };
-        st.initialized = true;
         let init = unsafe { init_fields(cbdatasize, pbydata) };
         st.output = init.and_then(output_id).unwrap_or(OutputId::UNKNOWN);
         st.switched_off = init.is_some_and(switched_off);
@@ -321,6 +350,7 @@ impl IAudioProcessingObject_Impl for YelloudApo {
             st.shm = ShmView::open(false);
         }
         st.claim_output(4);
+        self.initialized.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -344,20 +374,15 @@ impl IAudioProcessingObject_Impl for YelloudApo {
             fmt.dwValidBitsPerSample
         ));
 
-        if fmt.guidFormatType != KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
-            || fmt.dwBytesPerSampleContainer != 4
-            || fmt.dwSamplesPerFrame == 0
-            || fmt.dwSamplesPerFrame > 16
-            || fmt.fFramesPerSecond < 8000.0
-            || fmt.fFramesPerSecond > 384000.0
-        {
+        if !format_is_supported(&fmt) {
             return Err(APOERR_FORMAT_NOT_SUPPORTED.into());
         }
 
         if let Some(opp) = poppositeformat {
             let mut opp_fmt = UNCOMPRESSEDAUDIOFORMAT::default();
             unsafe { opp.GetUncompressedAudioFormat(&mut opp_fmt)? };
-            if (opp_fmt.fFramesPerSecond - fmt.fFramesPerSecond).abs() > 0.5
+            if !format_is_supported(&opp_fmt)
+                || (opp_fmt.fFramesPerSecond - fmt.fFramesPerSecond).abs() > 0.5
                 || opp_fmt.guidFormatType != fmt.guidFormatType
                 || opp_fmt.dwSamplesPerFrame != fmt.dwSamplesPerFrame
             {
@@ -377,11 +402,10 @@ impl IAudioProcessingObject_Impl for YelloudApo {
     }
 
     fn GetInputChannelCount(&self) -> windows_core::Result<u32> {
-        let st = unsafe { self.state_mut() };
-        if !st.initialized {
+        if !self.initialized.load(Ordering::Acquire) {
             return Err(APOERR_NOT_INITIALIZED.into());
         }
-        Ok(st.channels as u32)
+        Ok(self.channels.load(Ordering::Acquire))
     }
 }
 
@@ -393,11 +417,11 @@ impl IAudioProcessingObjectConfiguration_Impl for YelloudApo {
         u32numoutputconnections: u32,
         ppoutputconnections: *const *const APO_CONNECTION_DESCRIPTOR,
     ) -> windows_core::Result<()> {
-        let st = unsafe { self.state_mut() };
-        if !st.initialized {
+        let _guard = self.control_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.initialized.load(Ordering::Acquire) {
             return Err(APOERR_NOT_INITIALIZED.into());
         }
-        if st.locked {
+        if self.locked.load(Ordering::Acquire) {
             return Err(APOERR_APO_LOCKED.into());
         }
         if u32numinputconnections != 1
@@ -408,23 +432,35 @@ impl IAudioProcessingObjectConfiguration_Impl for YelloudApo {
             return Err(E_INVALIDARG.into());
         }
 
+        let (in_ptr, out_ptr) = unsafe { (*ppinputconnections, *ppoutputconnections) };
+        if in_ptr.is_null() || out_ptr.is_null() {
+            return Err(E_POINTER.into());
+        }
+
+        let st = unsafe { self.state_mut() };
         unsafe {
-            let in_desc = &*(*ppinputconnections);
-            let out_desc = &*(*ppoutputconnections);
+            let in_desc = &*in_ptr;
+            let out_desc = &*out_ptr;
+            st.max_frames = in_desc.u32MaxFrameCount.min(out_desc.u32MaxFrameCount) as usize;
 
             if let Some(fmt_iface) = in_desc.pFormat.as_ref() {
                 let mut fmt = UNCOMPRESSEDAUDIOFORMAT::default();
                 fmt_iface.GetUncompressedAudioFormat(&mut fmt)?;
+                if !format_is_supported(&fmt) {
+                    return Err(APOERR_FORMAT_NOT_SUPPORTED.into());
+                }
                 if let Some(out_iface) = out_desc.pFormat.as_ref() {
                     // APOProcess copies `input channels * frames` samples to the output buffer,
-                    // so a narrower output would be overrun.
+                    // so a narrower or non-float output would overrun.
                     let mut out_fmt = UNCOMPRESSEDAUDIOFORMAT::default();
                     out_iface.GetUncompressedAudioFormat(&mut out_fmt)?;
-                    if out_fmt.dwSamplesPerFrame != fmt.dwSamplesPerFrame {
+                    if !format_is_supported(&out_fmt)
+                        || out_fmt.dwSamplesPerFrame != fmt.dwSamplesPerFrame
+                    {
                         return Err(APOERR_FORMAT_NOT_SUPPORTED.into());
                     }
                 }
-                st.sample_rate = (fmt.fFramesPerSecond as f64).clamp(8000.0, 384000.0);
+                st.sample_rate = (fmt.fFramesPerSecond as f64).clamp(8000.0, 384_000.0);
                 st.channels = (fmt.dwSamplesPerFrame as usize).clamp(1, 16);
             }
         }
@@ -441,16 +477,23 @@ impl IAudioProcessingObjectConfiguration_Impl for YelloudApo {
         st.applied = None;
         st.silent_frames = 0;
         st.refresh_params();
-        st.locked = true;
+        self.reset_requested.store(false, Ordering::Release);
+        self.channels.store(st.channels as u32, Ordering::Release);
+        self.locked.store(true, Ordering::Release);
         record_stage(6);
         apo_log(&format!("LockForProcess OK: sr={} ch={}", st.sample_rate, st.channels));
         Ok(())
     }
 
     fn UnlockForProcess(&self) -> windows_core::Result<()> {
+        let _guard = self.control_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.locked.store(false, Ordering::Release);
+        while self.in_process.load(Ordering::Acquire) {
+            std::hint::spin_loop();
+        }
         let st = unsafe { self.state_mut() };
-        st.locked = false;
         st.engine = None;
+        st.max_frames = 0;
         Ok(())
     }
 }
@@ -470,15 +513,48 @@ impl IAudioProcessingObjectRT_Impl for YelloudApo {
         {
             return;
         }
+        if !self.locked.load(Ordering::Acquire) {
+            return;
+        }
+        if self
+            .in_process
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let _rt_guard = ProcessGuard(&self.in_process);
+        if !self.locked.load(Ordering::Acquire) {
+            return;
+        }
+
+        let (in_ptr, out_ptr) = unsafe { (*ppinputconnections, *ppoutputconnections) };
+        if in_ptr.is_null() || out_ptr.is_null() {
+            return;
+        }
 
         let st = unsafe { self.state_mut() };
-        let in_prop = unsafe { &*(*ppinputconnections) };
-        let out_prop = unsafe { &mut *(*ppoutputconnections) };
+        if self.reset_requested.swap(false, Ordering::AcqRel) {
+            if let Some(engine) = st.engine.as_mut() {
+                engine.reset();
+            }
+        }
+        let in_prop = unsafe { &*in_ptr };
+        let out_prop = unsafe { &mut *out_ptr };
 
         let frames = in_prop.u32ValidFrameCount as usize;
+        if st.max_frames > 0 && frames > st.max_frames {
+            out_prop.u32ValidFrameCount = 0;
+            out_prop.u32BufferFlags = BUFFER_SILENT;
+            return;
+        }
         out_prop.u32ValidFrameCount = in_prop.u32ValidFrameCount;
 
-        let samples = frames * st.channels.max(1);
+        let Some(samples) = frames.checked_mul(st.channels.max(1)) else {
+            out_prop.u32ValidFrameCount = 0;
+            out_prop.u32BufferFlags = BUFFER_SILENT;
+            return;
+        };
         let silent = in_prop.u32BufferFlags == BUFFER_SILENT || in_prop.pBuffer == 0;
         st.silent_frames = if silent { st.silent_frames.saturating_add(frames) } else { 0 };
         let asleep = st.silent_frames > st.sample_rate as usize * TAIL_SECONDS;
@@ -492,13 +568,24 @@ impl IAudioProcessingObjectRT_Impl for YelloudApo {
             return;
         }
 
+        let out = out_prop.pBuffer as *mut f32;
+        if !(out as usize).is_multiple_of(std::mem::align_of::<f32>()) {
+            out_prop.u32ValidFrameCount = 0;
+            out_prop.u32BufferFlags = BUFFER_SILENT;
+            return;
+        }
+
         let buffer = unsafe {
-            let out = out_prop.pBuffer as *mut f32;
             if silent {
                 // What is in a buffer marked as silent is undefined.
                 std::ptr::write_bytes(out, 0, samples);
             } else if out_prop.pBuffer != in_prop.pBuffer {
-                copy_nonoverlapping(in_prop.pBuffer as *const f32, out, samples);
+                let src = in_prop.pBuffer as *const f32;
+                if !(src as usize).is_multiple_of(std::mem::align_of::<f32>()) {
+                    std::ptr::write_bytes(out, 0, samples);
+                } else {
+                    std::ptr::copy(src, out, samples);
+                }
             }
             std::slice::from_raw_parts_mut(out, samples)
         };

@@ -21,6 +21,7 @@ pub const YELLOUD_APO_CLSID: GUID = GUID::from_u128(0x7e5a9b2c_4f18_4d9a_9c3e_8b
 pub const YELLOUD_APO_CLSID_STR: &str = "{7E5A9B2C-4F18-4D9A-9C3E-8B7F2A1D6E40}";
 
 pub(crate) static ACTIVE_OBJECTS: AtomicU32 = AtomicU32::new(0);
+pub(crate) static SERVER_LOCKS: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn record_stage(stage: u32) {
     if let Some(v) = ShmView::open(false) {
@@ -31,6 +32,7 @@ pub(crate) fn record_stage(stage: u32) {
     }
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn apo_log(msg: &str) {
     use std::io::Write;
     const PATH: &str = r"C:\ProgramData\Yelloud\apo.log";
@@ -48,6 +50,10 @@ pub(crate) fn apo_log(msg: &str) {
         let _ = writeln!(f, "{msg}");
     }
 }
+
+#[cfg(not(debug_assertions))]
+#[inline]
+pub(crate) fn apo_log(_msg: &str) {}
 
 pub(crate) fn fmt_guid(g: &GUID) -> String {
     format!(
@@ -86,7 +92,7 @@ pub unsafe extern "system" fn DllGetClassObject(
     }
     record_stage(1);
     apo_log(&format!("DllGetClassObject: riid={}", fmt_guid(&*riid)));
-    let factory: IClassFactory = ApoClassFactory.into();
+    let factory: IClassFactory = ApoClassFactory::new().into();
     let hr = factory.query(&*riid, ppv);
     if hr.is_err() {
         return E_NOINTERFACE;
@@ -96,7 +102,7 @@ pub unsafe extern "system" fn DllGetClassObject(
 
 #[no_mangle]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
-    if ACTIVE_OBJECTS.load(Ordering::SeqCst) == 0 {
+    if ACTIVE_OBJECTS.load(Ordering::SeqCst) == 0 && SERVER_LOCKS.load(Ordering::SeqCst) == 0 {
         S_OK
     } else {
         S_FALSE
