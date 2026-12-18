@@ -22,4 +22,4 @@ features = [
 ]
 
 [dependencies.windows-core]
-version = "0.58"
+version = "0.62"
