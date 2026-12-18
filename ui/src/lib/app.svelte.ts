@@ -27,15 +27,26 @@ export function hold(what: string | null) {
 /** Sends only the latest of many changes. A fast mouse reports more than anyone can hear. */
 function latest<T>(send: (value: T) => unknown) {
   let next: { value: T } | null = null;
-  return (value: T) => {
-    if (!next) {
-      requestAnimationFrame(() => {
-        send(next!.value);
-        next = null;
-      });
+  let frame: number | null = null;
+  const flush = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
     }
-    next = { value };
+    if (next) {
+      const value = next.value;
+      next = null;
+      send(value);
+    }
   };
+  const queue = (value: T) => {
+    next = { value };
+    if (frame === null) {
+      frame = requestAnimationFrame(flush);
+    }
+  };
+  queue.flush = flush;
+  return queue;
 }
 
 const sendLevel = latest((level: number) => backend.call("set_level", { level }));
@@ -71,8 +82,14 @@ export function setEqualizer(equalizer: Equalizer) {
 /** Back to how it was recorded. */
 export const reset = () => setLevel(100);
 export const isReset = () => app.level === 100 && !app.muted && !app.paused;
-export const setMuted = (muted: boolean) => backend.call("set_muted", { muted });
-export const setPaused = (paused: boolean) => backend.call("set_paused", { paused });
+export const setMuted = (muted: boolean) => {
+  sendLevel.flush();
+  return backend.call("set_muted", { muted });
+};
+export const setPaused = (paused: boolean) => {
+  sendLevel.flush();
+  return backend.call("set_paused", { paused });
+};
 export const setMode = (mode: Mode) => backend.call("set_mode", { mode });
 export const setNight = (night: boolean) => backend.call("set_night", { night });
 export const findHeadphones = (query: string) => backend.call("find_headphones", { query });

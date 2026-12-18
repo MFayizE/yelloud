@@ -62,6 +62,7 @@ fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sd_triangle(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32) -> f32 {
     let e0x = bx - ax;
     let e0y = by - ay;
@@ -231,7 +232,7 @@ mod tests {
     use super::*;
 
     fn has_color(pixels: &[u8], target: [u8; 3]) -> bool {
-        pixels.chunks_exact(4).any(|p| {
+        pixels.as_chunks::<4>().0.iter().any(|p| {
             p[3] > 200
                 && p[0].abs_diff(target[0]) < 24
                 && p[1].abs_diff(target[1]) < 24
@@ -258,7 +259,7 @@ mod tests {
     #[test]
     fn soft_edges_keep_their_color() {
         let white = draw(Look { level: 100.0, muted: false, paused: false, light_taskbar: true, size: 32 });
-        let soft = white.chunks_exact(4).filter(|p| (1..255).contains(&p[3]));
+        let soft = white.as_chunks::<4>().0.iter().filter(|p| (1..255).contains(&p[3]));
         // A white tile with a thin navy line: nothing on its edge is darker than that line.
         assert!(soft.clone().count() > 0);
         assert!(soft.into_iter().all(|p| p[0] > 180), "grey halo around the tile");

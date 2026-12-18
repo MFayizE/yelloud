@@ -6,6 +6,9 @@
     "dev": "vite",
     "check": "svelte-check --fail-on-warnings",
     "test": "node --experimental-strip-types --no-warnings --test src/lib/*.test.ts",
+    "test:e2e:ui": "playwright test --config playwright.config.ts",
+    "test:e2e:desktop": "playwright test --config playwright.desktop.config.ts",
+    "test:e2e:report": "playwright show-report playwright-report/browser",
     "build": "npm run check && npm test && vite build",
     "tauri": "tauri"
   },
@@ -13,8 +16,10 @@
     "@tauri-apps/api": "^2.2.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/manrope": "^5.3.2",
+    "@playwright/test": "^1.66.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "^2.2.0",
     "svelte": "^5.61.1",

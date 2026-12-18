@@ -296,6 +296,7 @@ impl YelloudApo {
     }
 
     #[inline]
+    #[allow(clippy::mut_from_ref)]
     unsafe fn state_mut(&self) -> &mut ApoState {
         &mut *self.inner.get()
     }
@@ -731,6 +732,11 @@ impl IClassFactory_Impl for ApoClassFactory_Impl {
     }
 }
 
+/// COM DLL entry point invoked by Windows to instantiate `YelloudApo`'s class factory.
+///
+/// # Safety
+/// `rclsid`, `riid`, and `ppv` must either be null (returning `E_INVALIDARG`) or point to valid,
+/// properly aligned memory for the duration of the call, per the Win32 `DllGetClassObject` contract.
 #[no_mangle]
 pub unsafe extern "system" fn DllGetClassObject(
     rclsid: *const GUID,

@@ -191,7 +191,7 @@ fn run_bench(volume: f32, preset: Preset) {
     let mut max_peak = 0.0_f32;
     let mut quiet_out_rms_acc = 0.0_f64;
     let mut silence_out_rms_acc = 0.0_f64;
-    for (block_idx, chunk) in stereo.chunks_exact_mut(480 * 2).enumerate() {
+    for (block_idx, chunk) in stereo.as_chunks_mut::<960>().0.iter_mut().enumerate() {
         engine.process(chunk);
         for &s in chunk.iter() {
             max_peak = max_peak.max(s.abs());
