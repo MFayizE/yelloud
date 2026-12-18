@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/yelloud-dsp",
-    "crates/yelloud-dsp-ffi",
     "crates/yelloud-shm",
     "crates/yelloud-endpoints",
     "crates/yelloud-apo",

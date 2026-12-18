@@ -1,10 +1,6 @@
 //! The system tray icon: Yelloud rounded tile with the 2-wave monogram and boost/mute badges.
 
-use std::io;
-use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
-use windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSMICON;
-use winreg::enums::HKEY_CURRENT_USER;
-use winreg::RegKey;
+use crate::platform;
 
 const NAVY: [u8; 3] = [0x0B, 0x12, 0x20];
 const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
@@ -212,19 +208,13 @@ pub fn draw(look: Look) -> Vec<u8> {
     pixels
 }
 
-/// Exactly the size Windows shows, so it is not blurred by scaling.
+/// Exactly the size the OS shows, so it is not blurred by scaling.
 pub fn size() -> u32 {
-    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
-    size.clamp(16, 64) as u32
+    platform::tray_icon_size()
 }
 
 pub fn taskbar_is_light() -> bool {
-    let read = || -> io::Result<u32> {
-        RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")?
-            .get_value("SystemUsesLightTheme")
-    };
-    read().unwrap_or(0) != 0
+    platform::taskbar_is_light()
 }
 
 #[cfg(test)]

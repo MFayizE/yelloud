@@ -19,7 +19,7 @@ use audio::{load_stage, WindowsAudio};
 use clap::{Parser, Subcommand};
 use keeper::{Keeper, Mode};
 use yelloud_endpoints::helper::{self, DeviceState, HelperStatus};
-use yelloud_endpoints::{restart_audio_service, Attacher, WindowsRegistry};
+use yelloud_endpoints::{restart_audio_service, system32_exe, Attacher, WindowsRegistry};
 use yelloud_shm::{OutputId, ShmView, SHM_DIR};
 use yelloud_engine::selftest::{probe, render_device_id, Probe};
 use serde::Serialize;
@@ -92,8 +92,7 @@ fn find_dll(given: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 fn grant(path: &Path, rights: &[&str]) -> Result<()> {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let done = Command::new(PathBuf::from(root).join(r"System32\icacls.exe"))
+    let done = Command::new(system32_exe("icacls.exe"))
         .arg(path)
         .arg("/grant")
         .args(rights)

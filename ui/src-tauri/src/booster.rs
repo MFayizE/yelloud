@@ -19,12 +19,39 @@ const ASK_EVERY: Duration = Duration::from_secs(300);
 
 /// A playback device.
 #[derive(Debug, Clone)]
-struct Output {
+pub(crate) struct Output {
     id: OutputId,
     /// GUID in curly brackets, the key of its settings.
     key: String,
     name: String,
     headphones: bool,
+}
+
+/// Platform audio environment boundary injected into [`Booster`] for testability.
+pub(crate) trait AudioEnv: Send {
+    fn known_outputs(&self) -> Vec<Output>;
+    fn open_shm(&self) -> Option<ShmView>;
+    fn check_helper(&self) -> bool;
+}
+
+pub struct WindowsAudioEnv;
+
+impl AudioEnv for WindowsAudioEnv {
+    fn known_outputs(&self) -> Vec<Output> {
+        known_outputs()
+    }
+
+    fn open_shm(&self) -> Option<ShmView> {
+        #[cfg(feature = "e2e-harness")]
+        let create = e2e_device().is_some();
+        #[cfg(not(feature = "e2e-harness"))]
+        let create = false;
+        ShmView::open(create).filter(|v| v.state().is_valid())
+    }
+
+    fn check_helper(&self) -> bool {
+        helper::send(Command::Check).is_ok()
+    }
 }
 
 #[cfg(feature = "e2e-harness")]
@@ -143,7 +170,8 @@ pub struct HearingView {
     pub eased_db: f32,
 }
 
-pub struct Booster {
+pub struct Booster<E = WindowsAudioEnv> {
+    env: E,
     store: Store,
     hearing: Hearing,
     ease_db: f32,
@@ -164,9 +192,16 @@ pub struct Booster {
     asked_at: Option<Instant>,
 }
 
-impl Booster {
+impl Booster<WindowsAudioEnv> {
     pub fn open(folder: PathBuf) -> Self {
+        Self::with_env(folder, WindowsAudioEnv)
+    }
+}
+
+impl<E: AudioEnv> Booster<E> {
+    pub(crate) fn with_env(folder: PathBuf, env: E) -> Self {
         Self {
+            env,
             store: Store::open(folder.join("settings.json")),
             hearing: Hearing::open(folder.join("listening.json")),
             ease_db: 0.0,
@@ -190,13 +225,9 @@ impl Booster {
 
     /// Hands the settings of every known device to the audio engine.
     fn connect(&mut self) {
-        #[cfg(feature = "e2e-harness")]
-        let create = e2e_device().is_some();
-        #[cfg(not(feature = "e2e-harness"))]
-        let create = false;
-        self.shm = ShmView::open(create).filter(|v| v.state().is_valid());
+        self.shm = self.env.open_shm();
         if self.shared().is_some() {
-            known_outputs().iter().for_each(|output| self.hand_over(output));
+            self.env.known_outputs().iter().for_each(|output| self.hand_over(output));
         }
     }
 
@@ -238,7 +269,7 @@ impl Booster {
         self.device_id = seen.device_id;
         if switched {
             let before = self.output.take();
-            self.output = id.and_then(|id| known_outputs().into_iter().find(|o| o.id == id));
+            self.output = id.and_then(|id| self.env.known_outputs().into_iter().find(|o| o.id == id));
             self.loudest = None;
             before.iter().chain(&self.output).for_each(|output| self.hand_over(output));
         }
@@ -255,7 +286,7 @@ impl Booster {
         if self.missed() > MISSED_AFTER
             && expected
             && !asked_lately
-            && helper::send(Command::Check).is_ok()
+            && self.env.check_helper()
         {
             self.asked_at = Some(Instant::now());
         }
@@ -637,5 +668,69 @@ mod tests {
         booster.shared().unwrap().claim_output(out.id).unwrap().heartbeat.store(2, Ordering::Relaxed);
         assert!(booster.is_live());
         assert!(booster.status().ok);
+    }
+
+    struct FakeEnv {
+        outputs: Vec<Output>,
+        checks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl AudioEnv for FakeEnv {
+        fn known_outputs(&self) -> Vec<Output> {
+            self.outputs.clone()
+        }
+
+        fn open_shm(&self) -> Option<ShmView> {
+            Some(init_test_shm())
+        }
+
+        fn check_helper(&self) -> bool {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }
+
+    fn observation(device_guid: Option<&str>, playing: bool) -> Observation {
+        Observation {
+            helper: HelperStatus::default(),
+            helper_running: true,
+            device_id: device_guid.map(|g| format!("{{0.0.0.00000000}}.{g}")),
+            playing,
+            volume_db: Some(0.0),
+        }
+    }
+
+    #[test]
+    fn tick_switches_devices_clears_loudest_and_rate_limits_helper_checks() {
+        let _lock = SHM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir();
+        let a = make_output("{30000000-0000-0000-0000-000000000001}", "Speakers", false);
+        let b = make_output("{30000000-0000-0000-0000-000000000002}", "Headphones", true);
+        let checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let env = FakeEnv { outputs: vec![a.clone(), b.clone()], checks: checks.clone() };
+        let mut booster = Booster::with_env(dir.clone(), env);
+
+        assert!(booster.tick(observation(Some(&a.key), false)));
+        assert_eq!(booster.device_name(), "Speakers");
+        booster.change(|s| s.volume = 180.0);
+        booster.set_loudest(Some(300.0));
+
+        // Unchanged device returns false and keeps loudest.
+        assert!(!booster.tick(observation(Some(&a.key), false)));
+        assert_eq!(booster.loudest, Some(300.0));
+
+        // Switching to device B clears loudest and hands over both outputs.
+        assert!(booster.tick(observation(Some(&b.key), false)));
+        assert_eq!(booster.device_name(), "Headphones");
+        assert_eq!(booster.loudest, None);
+
+        // Simulated prolonged missed audio triggers exactly one helper check (rate-limited).
+        booster.missed_since = Some(Instant::now() - MISSED_AFTER - Duration::from_secs(2));
+        assert!(!booster.tick(observation(Some(&b.key), true)));
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        assert!(!booster.tick(observation(Some(&b.key), true)));
+        assert_eq!(checks.load(Ordering::SeqCst), 1, "must not spam helper within ASK_EVERY");
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

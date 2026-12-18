@@ -10,12 +10,15 @@ use windows_service::service::ServiceState;
 
 const AUDIO_SERVICE: &str = "Audiosrv";
 
+/// Full path to a Windows System32 executable so an elevated process never picks up a shadowed binary.
+pub fn system32_exe(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(root).join("System32").join(name)
+}
+
 fn net(verb: &str, extra: &[&str]) -> io::Result<()> {
     // `net` rather than the service API, because it also stops whatever depends on the service.
-    // The full path keeps an elevated process from picking up some other net.exe.
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let exe = PathBuf::from(root).join(r"System32\net.exe");
-    Command::new(exe).arg(verb).arg(AUDIO_SERVICE).args(extra).output()?;
+    Command::new(system32_exe("net.exe")).arg(verb).arg(AUDIO_SERVICE).args(extra).output()?;
     Ok(())
 }
 

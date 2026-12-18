@@ -12,7 +12,7 @@ use yelloud_dsp::BoosterParams;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Storage::FileSystem::{
@@ -83,14 +83,14 @@ impl OutputState {
     }
 
     fn clear(&self) {
-        self.id_low.store(0, Ordering::Relaxed);
-        self.id_high.store(0, Ordering::Release);
+        self.id_low.store(0, Ordering::Release);
         self.reset_meters();
         for field in [&self.sample_rate, &self.channels, &self.stage] {
             field.store(0, Ordering::Relaxed);
         }
         self.heartbeat.store(0, Ordering::Relaxed);
         self.settings.store(&BoosterParams::default());
+        self.id_high.store(0, Ordering::Release);
     }
 
     fn reset_meters(&self) {
@@ -139,13 +139,48 @@ impl ShmState {
         self.outputs.iter().find(|o| o.id() == id.0)
     }
 
+    /// Waits briefly for any earlier slot in `0..limit` that has claimed `high` and is mid-init
+    /// (`id_low == 0`) to finish publishing `id_low` or clear itself.
+    fn wait_earlier_in_flight(&self, high: u64, low: u64, limit: usize) {
+        if low == 0 {
+            return;
+        }
+        for earlier in &self.outputs[..limit] {
+            if earlier.id_high.load(Ordering::Acquire) == high
+                && earlier.id_low.load(Ordering::Acquire) == 0
+            {
+                let deadline = Instant::now() + Duration::from_millis(100);
+                let mut spins = 0u32;
+                while earlier.id_high.load(Ordering::Acquire) == high
+                    && earlier.id_low.load(Ordering::Acquire) == 0
+                {
+                    if spins < 64 {
+                        std::hint::spin_loop();
+                        spins += 1;
+                    } else if Instant::now() >= deadline {
+                        break;
+                    } else {
+                        std::thread::yield_now();
+                    }
+                }
+            }
+        }
+    }
+
+    fn settled_output(&self, id: OutputId) -> Option<&OutputState> {
+        let idx = self.outputs.iter().position(|o| o.id() == id.0)?;
+        let (high, low) = ((id.0 >> 64) as u64, id.0 as u64);
+        self.wait_earlier_in_flight(high, low, idx);
+        self.output(id)
+    }
+
     /// Finds the block of a device, or sets one up. `None` when the table is full.
     pub fn claim_output(&self, id: OutputId) -> Option<&OutputState> {
-        if let Some(found) = self.output(id) {
+        if let Some(found) = self.settled_output(id) {
             return Some(found);
         }
         let (high, low) = ((id.0 >> 64) as u64, id.0 as u64);
-        let mine = self.outputs.iter().find(|o| {
+        let (mine_idx, mine) = self.outputs.iter().enumerate().find(|(_, o)| {
             o.id() == 0
                 && o.id_high
                     .compare_exchange(0, high, Ordering::AcqRel, Ordering::Relaxed)
@@ -154,6 +189,11 @@ impl ShmState {
         mine.reset_meters();
         mine.settings.store(&BoosterParams::default());
         mine.id_low.store(low, Ordering::Release);
+
+        // Wait for any earlier slot that is mid-initialization for the same `id_high` so
+        // `self.output(id)` deterministically settles on the lowest-index claimant.
+        std::sync::atomic::fence(Ordering::SeqCst);
+        self.wait_earlier_in_flight(high, low, mine_idx);
 
         // Another instance may have claimed a block for the same device at the same time. Everyone
         // settles on the first one.
@@ -322,14 +362,23 @@ mod tests {
     #[test]
     fn simultaneous_claims_settle_on_one_block() {
         let state = blank();
-        state.init_defaults();
-        let id = OutputId(7 << 64 | 7);
-        std::thread::scope(|s| {
-            for _ in 0..8 {
-                s.spawn(|| state.claim_output(id).map(|o| o.heartbeat.fetch_add(1, Ordering::Relaxed)));
-            }
-        });
-        assert_eq!(state.outputs.iter().filter(|o| o.id() == id.0).count(), 1);
+        for round in 1..=64u128 {
+            state.init_defaults();
+            let id = OutputId(round << 64 | round);
+            let barrier = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        barrier.wait();
+                        state
+                            .claim_output(id)
+                            .map(|o| o.heartbeat.fetch_add(1, Ordering::Relaxed))
+                    });
+                }
+            });
+            assert_eq!(state.outputs.iter().filter(|o| o.id() == id.0).count(), 1);
+            assert_eq!(state.output(id).unwrap().heartbeat.load(Ordering::Relaxed), 8);
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod hearing;
 mod icon;
 mod mixer;
 mod panes;
+mod platform;
 mod programs;
 mod scale;
 mod settings;

@@ -1,29 +1,15 @@
-//! Starting with Windows, for the current user only.
+//! Starting with the operating system, for the current user only.
 
+use crate::platform;
 use std::io;
-use winreg::enums::HKEY_CURRENT_USER;
-use winreg::RegKey;
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const NAME: &str = "Yelloud";
 /// Tells the app to stay in the tray.
 pub const IN_BACKGROUND: &str = "--background";
 
 pub fn is_on() -> bool {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(RUN)
-        .is_ok_and(|key| key.get_raw_value(NAME).is_ok())
+    platform::autostart_is_on()
 }
 
 pub fn set(on: bool) -> io::Result<()> {
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
-    if on {
-        let exe = std::env::current_exe()?;
-        key.set_value(NAME, &format!("\"{}\" {IN_BACKGROUND}", exe.display()))
-    } else {
-        match key.delete_value(NAME) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
-    }
+    platform::set_autostart(on, IN_BACKGROUND)
 }
