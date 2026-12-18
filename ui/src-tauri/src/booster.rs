@@ -27,8 +27,24 @@ struct Output {
     headphones: bool,
 }
 
+#[cfg(feature = "e2e-harness")]
+fn e2e_device() -> Option<Output> {
+    let key = std::env::var("YELLOUD_E2E_DEVICE").ok()?;
+    let id = OutputId::parse(&key)?;
+    Some(Output {
+        id,
+        key,
+        name: "Headphones (E2E Virtual Audio)".into(),
+        headphones: true,
+    })
+}
+
 /// Every device Windows remembers, connected or not.
 fn known_outputs() -> Vec<Output> {
+    #[cfg(feature = "e2e-harness")]
+    if let Some(dev) = e2e_device() {
+        return vec![dev];
+    }
     let endpoints = Attacher::new(WindowsRegistry).endpoints().into_iter();
     endpoints
         .filter_map(|e| {
@@ -84,6 +100,16 @@ pub struct Observation {
 
 impl Observation {
     pub fn make() -> Self {
+        #[cfg(feature = "e2e-harness")]
+        if let Some(dev) = e2e_device() {
+            return Self {
+                helper: HelperStatus::default(),
+                helper_running: true,
+                device_id: Some(format!("{{0.0.0.00000000}}.{}", dev.key)),
+                playing: false,
+                volume_db: None,
+            };
+        }
         let device_id = default_render_id().ok();
         Self {
             helper: HelperStatus::load(&WindowsRegistry),
@@ -164,7 +190,11 @@ impl Booster {
 
     /// Hands the settings of every known device to the audio engine.
     fn connect(&mut self) {
-        self.shm = ShmView::open(false).filter(|v| v.state().is_valid());
+        #[cfg(feature = "e2e-harness")]
+        let create = e2e_device().is_some();
+        #[cfg(not(feature = "e2e-harness"))]
+        let create = false;
+        self.shm = ShmView::open(create).filter(|v| v.state().is_valid());
         if self.shared().is_some() {
             known_outputs().iter().for_each(|output| self.hand_over(output));
         }

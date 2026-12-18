@@ -9,8 +9,9 @@ pub fn set(app: &AppHandle, on: bool) {
     if !on {
         return;
     }
+    type Action = fn(&AppHandle);
     let keys = Modifiers::CONTROL | Modifiers::ALT;
-    let actions: [(Code, fn(&AppHandle)); 3] = [
+    let actions: [(Code, Action); 3] = [
         (Code::ArrowUp, |app| nudge(app, 10.0)),
         (Code::ArrowDown, |app| nudge(app, -10.0)),
         (Code::KeyB, |app| pause(app, None)),

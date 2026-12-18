@@ -28,6 +28,7 @@ impl OnePoleSmoother {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f32 {
         self.distance *= self.coeff;
         if self.distance.abs() < 1.0e-7 {
@@ -66,6 +67,7 @@ impl Fade {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f32 {
         let distance = self.target - self.position;
         self.position = if distance.abs() <= self.step {

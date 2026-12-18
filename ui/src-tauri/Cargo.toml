@@ -7,6 +7,12 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Test-only hook for headless Windows CI desktop E2E without physical audio hardware.
+# Enables custom-protocol so debug E2E binaries serve embedded frontendDist instead of devUrl.
+e2e-harness = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

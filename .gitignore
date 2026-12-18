@@ -9,3 +9,8 @@ node_modules/
 Thumbs.db
 ui/src-tauri/native/
 ui/src-tauri/licenses/Libraries.txt
+ui/playwright-report/
+ui/test-results/
+ui/blob-report/
+__pycache__/
+*.pyc

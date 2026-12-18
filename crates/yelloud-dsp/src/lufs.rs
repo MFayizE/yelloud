@@ -88,10 +88,7 @@ impl KWeightedLufsMeter {
             };
 
             // Short-term (last 3.0 s = 30 blocks)
-            let mut s_sum = 0.0;
-            for i in 0..self.filled_blocks {
-                s_sum += self.blocks[i];
-            }
+            let s_sum: f64 = self.blocks[..self.filled_blocks].iter().sum();
             let s_mean = s_sum / (self.filled_blocks as f64);
             self.short_term_lufs = if s_mean > 1.0e-10 {
                 (-0.691 + 10.0 * libm::log10(s_mean)) as f32

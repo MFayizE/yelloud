@@ -70,7 +70,10 @@ fn main() {
             updates::show_news,
         ])
         .setup(|app| {
-            let folder = app.path().data_dir()?.join("Yelloud");
+            let folder = std::env::var_os("YELLOUD_DATA_DIR")
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or(app.path().data_dir()?.join("Yelloud"));
             std::fs::create_dir_all(&folder)?;
             let mut booster = Booster::open(folder.clone());
             booster.tick(Observation::make());
