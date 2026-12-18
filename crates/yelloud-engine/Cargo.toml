@@ -3,6 +3,7 @@ name = "yelloud-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "Windows playback devices: which one is in use, whether it plays, and the APO self-test"
 
 [dependencies]
