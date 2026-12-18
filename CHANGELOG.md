@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.3
+
+- Hardened permissions on the shared state folder and uninstaller cleanup so other accounts and sandboxed apps cannot tamper with Yelloud.
+- Hardened the audio engine and equalizer against extreme or malformed inputs, concurrent COM resets, and shared-memory races.
+- Enabled a strict Content Security Policy in the desktop window, throttled background repair requests, and added DLL search-order protection to the helper.
+- Fixed a rare timing issue when muting right after moving the volume slider.
+- Restores Windows' Protected Audio setting automatically if the booster ever stands down.
+
 ## 1.0.2
 
 - Closing the window no longer ends Yelloud. It goes on next to the clock, and so does the boost. Only "Quit" in the menu of the icon ends it.
