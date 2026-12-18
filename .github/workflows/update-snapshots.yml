@@ -1,0 +1,52 @@
+# Regenerates Linux Chromium Playwright visual regression baselines for a branch.
+# Trigger manually from GitHub Actions whenever an intentional UI change alters screenshots.
+name: Update Visual Snapshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to update visual snapshots on"
+        required: true
+        default: "main"
+
+permissions:
+  contents: write
+
+jobs:
+  update-snapshots:
+    name: Regenerate Linux Playwright Baselines
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies & Chromium
+        working-directory: ui
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Update Playwright visual regression baselines
+        working-directory: ui
+        run: npx playwright test --config playwright.config.ts e2e/browser/visual.spec.ts --update-snapshots
+
+      - name: Commit and push updated snapshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ui/e2e/browser/visual.spec.ts-snapshots
+          if git diff --cached --quiet; then
+            echo "Visual snapshots are already up to date."
+            exit 0
+          fi
+          git commit -m "Update Playwright Linux visual regression snapshots"
+          git push
