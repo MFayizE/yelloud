@@ -16,8 +16,15 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    ignore:
+      # windows/windows-core major bumps break hand-rolled COM vtables in yelloud-apo.
+      - dependency-name: "windows*"
+        update-types: ["version-update:semver-major"]
     groups:
       rust-dependencies:
+        update-types:
+          - "minor"
+          - "patch"
         patterns:
           - "*"
     open-pull-requests-limit: 5
@@ -27,8 +34,14 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       ui-dependencies:
+        update-types:
+          - "minor"
+          - "patch"
         patterns:
           - "*"
     open-pull-requests-limit: 5

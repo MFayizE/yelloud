@@ -416,3 +416,226 @@ impl Booster {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{Appearance, Shape, Sound};
+    use std::sync::atomic::AtomicU64;
+    use std::sync::{Mutex, MutexGuard, Once};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+    static SHM_LOCK: Mutex<()> = Mutex::new(());
+
+    struct TestBooster {
+        booster: Booster,
+        dir: PathBuf,
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    impl std::ops::Deref for TestBooster {
+        type Target = Booster;
+        fn deref(&self) -> &Self::Target {
+            &self.booster
+        }
+    }
+
+    impl std::ops::DerefMut for TestBooster {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.booster
+        }
+    }
+
+    impl Drop for TestBooster {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn temp_dir() -> PathBuf {
+        let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("yelloud-booster-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn init_test_shm() -> ShmView {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let path = std::env::temp_dir().join(format!("yelloud-booster-{}.shm", std::process::id()));
+            std::env::set_var("YELLOUD_STATE_FILE", path);
+        });
+        ShmView::open(true).expect("test shm")
+    }
+
+    fn make_output(guid: &str, name: &str, headphones: bool) -> Output {
+        Output {
+            id: OutputId::parse(guid).unwrap(),
+            key: guid.to_string(),
+            name: name.to_string(),
+            headphones,
+        }
+    }
+
+    fn make_booster(output: Option<Output>) -> TestBooster {
+        let lock = SHM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir();
+        let mut booster = Booster::open(dir.clone());
+        let shm = init_test_shm();
+        shm.state().app_is_here(true);
+        booster.shm = Some(shm);
+        booster.device_id = output.as_ref().map(|o| format!("{{0.0.0.00000000}}.{}", o.key));
+        booster.output = output;
+        TestBooster { booster, dir, _lock: lock }
+    }
+
+    #[test]
+    fn heartbeat_watch_requires_advancing_beats_and_resets_on_device_switch() {
+        let mut watch = HeartbeatWatch::default();
+        let a = OutputId::parse("{10000000-0000-0000-0000-000000000001}").unwrap();
+        let b = OutputId::parse("{10000000-0000-0000-0000-000000000002}").unwrap();
+
+        assert!(!watch.observe(a, 10), "first reading never proves live audio");
+        assert!(!watch.observe(a, 10), "unchanged heartbeat stays not live");
+        assert!(watch.observe(a, 11), "advancing heartbeat proves live audio");
+        assert!(watch.observe(a, 11), "stays live briefly after last beat");
+        assert!(!watch.observe(b, 50), "switching device clears liveness");
+        assert!(watch.observe(b, 51), "new device becomes live once its beat moves");
+    }
+
+    #[test]
+    fn change_clamps_volume_and_ceiling_and_hands_over_to_shm() {
+        let out = make_output("{20000000-0000-0000-0000-000000000001}", "Speakers", false);
+        let mut booster = make_booster(Some(out.clone()));
+
+        booster.change(|s| {
+            s.volume = 999.0;
+            s.ceiling_db = 2.0;
+            s.sound = Sound::Movie;
+            s.night = true;
+        });
+        let saved = booster.settings();
+        assert_eq!(saved.volume, 500.0);
+        assert_eq!(saved.ceiling_db, -0.05);
+        assert_eq!(saved.sound, Sound::Movie);
+        assert!(saved.night);
+
+        let shm_params = booster
+            .shared()
+            .unwrap()
+            .output(out.id)
+            .unwrap()
+            .settings
+            .load()
+            .unwrap();
+        assert_eq!(shm_params.volume_percent, 500.0);
+        assert!(shm_params.night);
+
+        booster.change(|s| {
+            s.volume = -40.0;
+            s.ceiling_db = -20.0;
+        });
+        let saved = booster.settings();
+        assert_eq!(saved.volume, 0.0);
+        assert_eq!(saved.ceiling_db, -6.0);
+    }
+
+    #[test]
+    fn change_without_active_output_is_a_safe_noop() {
+        let mut booster = make_booster(None);
+        assert_eq!(booster.device_name(), "");
+        booster.change(|s| s.volume = 300.0);
+        assert_eq!(booster.settings().volume, DeviceSettings::default().volume);
+    }
+
+    #[test]
+    fn set_loudest_and_compare_only_override_live_shm_not_stored_settings() {
+        let out = make_output("{20000000-0000-0000-0000-000000000002}", "Headphones", true);
+        let mut booster = make_booster(Some(out.clone()));
+
+        booster.change(|s| {
+            s.volume = 150.0;
+            s.equalizer.on = true;
+            s.equalizer.bands = vec![Band { shape: Shape::Bell, hz: 1000.0, db: 6.0, q: 1.2 }];
+        });
+
+        // A per-app slider louder than master raises SHM volume without mutating stored master.
+        booster.set_loudest(Some(320.0));
+        assert_eq!(booster.settings().volume, 150.0);
+        let live = booster.shared().unwrap().output(out.id).unwrap().settings.load().unwrap();
+        assert_eq!(live.volume_percent, 320.0);
+        assert!(live.bands.iter().any(|b| (b.gain_db - 6.0).abs() < 0.01));
+
+        // Compare(true) strips equalizer bands in SHM while keeping them saved in settings.
+        booster.compare(true);
+        let flat = booster.shared().unwrap().output(out.id).unwrap().settings.load().unwrap();
+        assert!(flat.bands.iter().all(|b| b.gain_db == 0.0));
+        assert!(booster.settings().equalizer.on);
+
+        booster.compare(false);
+        booster.set_loudest(None);
+        let restored = booster.shared().unwrap().output(out.id).unwrap().settings.load().unwrap();
+        assert_eq!(restored.volume_percent, 150.0);
+        assert!(restored.bands.iter().any(|b| (b.gain_db - 6.0).abs() < 0.01));
+    }
+
+    #[test]
+    fn pause_and_quit_control_boosting_and_persist_settings() {
+        let out = make_output("{20000000-0000-0000-0000-000000000003}", "Speakers", false);
+        let mut booster = make_booster(Some(out));
+
+        booster.pause(true);
+        assert!(booster.is_paused());
+        assert!(!booster.shared().unwrap().is_boosting());
+        assert!(!booster.status().ok);
+
+        booster.pause(false);
+        assert!(!booster.is_paused());
+        assert!(booster.shared().unwrap().is_boosting());
+
+        booster.change_preferences(|p| {
+            p.theme = Appearance::Dark;
+            p.protect_hearing = true;
+            p.shortcuts = false;
+        });
+        assert_eq!(booster.preferences().theme, Appearance::Dark);
+        assert!(booster.preferences().protect_hearing);
+        assert!(!booster.preferences().shortcuts);
+
+        booster.quit();
+        assert!(!booster.shared().unwrap().is_boosting());
+        assert!(booster.dir.join("settings.json").is_file());
+    }
+
+    #[test]
+    fn curves_programs_wishes_and_hearing_view_reflect_state() {
+        let out = make_output("{20000000-0000-0000-0000-000000000004}", "Headphones (XM5)", true);
+        let mut booster = make_booster(Some(out.clone()));
+
+        booster.change(|s| s.volume = 220.0);
+        booster.set_program("chrome.exe", Some(300.0));
+        booster.set_curve("Warm", Some(vec![Band { shape: Shape::Bell, hz: 125.0, db: 4.0, q: 1.0 }]));
+        assert!(booster.curves().contains_key("Warm"));
+
+        let wishes = booster.wishes();
+        assert_eq!(wishes.everything, 220.0);
+        assert_eq!(wishes.own.get("chrome.exe"), Some(&300.0));
+        assert!(!wishes.paused);
+
+        booster.set_curve("Warm", None);
+        assert!(!booster.curves().contains_key("Warm"));
+
+        booster.change_preferences(|p| p.protect_hearing = true);
+        let hearing = booster.hearing();
+        assert!(hearing.headphones);
+        assert!(hearing.protect);
+        assert_eq!(hearing.eased_db, 0.0);
+
+        // Live heartbeat updates status to active/ok.
+        booster.shared().unwrap().claim_output(out.id).unwrap().heartbeat.store(1, Ordering::Relaxed);
+        assert!(!booster.is_live());
+        booster.shared().unwrap().claim_output(out.id).unwrap().heartbeat.store(2, Ordering::Relaxed);
+        assert!(booster.is_live());
+        assert!(booster.status().ok);
+    }
+}
