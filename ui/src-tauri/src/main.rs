@@ -71,13 +71,21 @@ fn main() {
             updates::show_news,
         ])
         .setup(|app| {
-            #[cfg(any(debug_assertions, feature = "e2e-harness"))]
+            // Allow local drive-letter overrides (used by E2E tests), rejecting UNC/relative paths
+            // so an inherited env var can never redirect config I/O to a remote SMB share.
+            let is_local_drive_path = |p: &std::path::Path| {
+                let s = p.to_string_lossy();
+                let bytes = s.as_bytes();
+                bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && (bytes[2] == b'\\' || bytes[2] == b'/')
+            };
             let folder = std::env::var_os("YELLOUD_DATA_DIR")
                 .filter(|v| !v.is_empty())
                 .map(std::path::PathBuf::from)
+                .filter(|p| is_local_drive_path(p))
                 .unwrap_or(app.path().data_dir()?.join("Yelloud"));
-            #[cfg(not(any(debug_assertions, feature = "e2e-harness")))]
-            let folder = app.path().data_dir()?.join("Yelloud");
             std::fs::create_dir_all(&folder)?;
             let mut booster = Booster::open(folder.clone());
             booster.tick(Observation::make());
