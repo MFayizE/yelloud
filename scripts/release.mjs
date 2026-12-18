@@ -21,6 +21,13 @@ const notes = entry.slice(entry.indexOf("\n")).trim();
 const platforms = {};
 for (const [platform, file] of Object.entries(INSTALLERS)) {
   const signature = readFileSync(join(folder, `${file}.sig`), "utf8").trim();
+  // Guardrail: verify the Minisign trusted comment binds this exact version (required by
+  // `requireSignedVersion: true` in tauri.conf.json).
+  const decoded = Buffer.from(signature, "base64").toString("utf8");
+  const trusted = decoded.split("\n").find((line) => line.startsWith("trusted comment:"));
+  if (!trusted || !trusted.includes(`\tversion:${version}`)) {
+    throw new Error(`${file}.sig is missing signed version:${version} in trusted comment`);
+  }
   platforms[platform] = { signature, url: `${PAGE}/v${version}/${file}` };
 }
 const latest = { version, notes, pub_date: new Date().toISOString(), platforms };
