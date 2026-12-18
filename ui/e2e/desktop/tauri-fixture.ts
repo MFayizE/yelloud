@@ -74,6 +74,32 @@ async function waitForMainPage(browser: Browser, timeoutMs = 20_000): Promise<Pa
   throw new Error("Timed out waiting for Yelloud main WebView2 page");
 }
 
+function safeRm(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  } catch {
+    // WebView2 may briefly hold a lock on sqlite files on Windows after termination.
+  }
+}
+
+const WEBVIEW2_POLICY_KEY =
+  "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
+
+/**
+ * WebView2 Runtime v150+ ignores `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` in elevated processes
+ * (such as GitHub Actions `windows-latest` runners), but honors the HKLM policy key.
+ * Returns a cleanup callback if the policy was written (best-effort; skipped when non-elevated).
+ */
+function setElevatedWebView2Args(args: string): () => void {
+  if (process.platform !== "win32") return () => {};
+  const add = spawnSync("reg", ["add", WEBVIEW2_POLICY_KEY, "/v", "*", "/t", "REG_SZ", "/d", args, "/f"], {
+    stdio: "ignore",
+  });
+  if (add.status !== 0) return () => {};
+  return () => {
+    spawnSync("reg", ["delete", WEBVIEW2_POLICY_KEY, "/v", "*", "/f"], { stdio: "ignore" });
+  };
+}
 function killProcessTree(pid: number | undefined): void {
   if (!pid) return;
   if (process.platform === "win32") {
@@ -106,13 +132,17 @@ export async function launchYelloud(options?: {
   const dataDir = options?.dataDir ?? mkdtempSync(path.join(os.tmpdir(), "yelloud-e2e-data-"));
   const webViewDir = mkdtempSync(path.join(os.tmpdir(), "yelloud-e2e-wv2-"));
   const port = await getFreePort();
+  const browserArgs = process.env.CI
+    ? `--remote-debugging-port=${port} --disable-gpu`
+    : `--remote-debugging-port=${port}`;
+  const clearPolicy = setElevatedWebView2Args(browserArgs);
 
   const child = spawn(exe, [], {
     env: {
       ...process.env,
       YELLOUD_DATA_DIR: dataDir,
       WEBVIEW2_USER_DATA_FOLDER: webViewDir,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs,
       ...options?.env,
     },
     stdio: "pipe",
@@ -149,11 +179,12 @@ export async function launchYelloud(options?: {
           // Ignore CDP disconnect errors during shutdown.
         }
         killProcessTree(child.pid);
+        clearPolicy();
         // Allow Windows file handles to settle before removing temp folders.
         await new Promise((r) => setTimeout(r, 300));
-        rmSync(webViewDir, { recursive: true, force: true });
+        safeRm(webViewDir);
         if (!closeOpts?.keepDataDir) {
-          rmSync(dataDir, { recursive: true, force: true });
+          safeRm(dataDir);
         }
       },
     };
@@ -164,9 +195,11 @@ export async function launchYelloud(options?: {
       // Ignore.
     }
     killProcessTree(child.pid);
-    rmSync(webViewDir, { recursive: true, force: true });
+    clearPolicy();
+    await new Promise((r) => setTimeout(r, 300));
+    safeRm(webViewDir);
     if (!options?.dataDir) {
-      rmSync(dataDir, { recursive: true, force: true });
+      safeRm(dataDir);
     }
     throw new Error(
       `${err instanceof Error ? err.message : String(err)}\nStderr:\n${stderr.join("")}`,
