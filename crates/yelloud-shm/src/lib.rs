@@ -139,9 +139,44 @@ impl ShmState {
         self.outputs.iter().find(|o| o.id() == id.0)
     }
 
+    /// Waits briefly for any earlier slot in `0..limit` that has claimed `high` and is mid-init
+    /// (`id_low == 0`) to finish publishing `id_low` or clear itself.
+    fn wait_earlier_in_flight(&self, high: u64, low: u64, limit: usize) {
+        if low == 0 {
+            return;
+        }
+        for earlier in &self.outputs[..limit] {
+            if earlier.id_high.load(Ordering::Acquire) == high
+                && earlier.id_low.load(Ordering::Acquire) == 0
+            {
+                let deadline = Instant::now() + Duration::from_millis(100);
+                let mut spins = 0u32;
+                while earlier.id_high.load(Ordering::Acquire) == high
+                    && earlier.id_low.load(Ordering::Acquire) == 0
+                {
+                    if spins < 64 {
+                        std::hint::spin_loop();
+                        spins += 1;
+                    } else if Instant::now() >= deadline {
+                        break;
+                    } else {
+                        std::thread::yield_now();
+                    }
+                }
+            }
+        }
+    }
+
+    fn settled_output(&self, id: OutputId) -> Option<&OutputState> {
+        let idx = self.outputs.iter().position(|o| o.id() == id.0)?;
+        let (high, low) = ((id.0 >> 64) as u64, id.0 as u64);
+        self.wait_earlier_in_flight(high, low, idx);
+        self.output(id)
+    }
+
     /// Finds the block of a device, or sets one up. `None` when the table is full.
     pub fn claim_output(&self, id: OutputId) -> Option<&OutputState> {
-        if let Some(found) = self.output(id) {
+        if let Some(found) = self.settled_output(id) {
             return Some(found);
         }
         let (high, low) = ((id.0 >> 64) as u64, id.0 as u64);
@@ -158,28 +193,7 @@ impl ShmState {
         // Wait for any earlier slot that is mid-initialization for the same `id_high` so
         // `self.output(id)` deterministically settles on the lowest-index claimant.
         std::sync::atomic::fence(Ordering::SeqCst);
-        if low != 0 {
-            for earlier in &self.outputs[..mine_idx] {
-                if earlier.id_high.load(Ordering::Acquire) == high
-                    && earlier.id_low.load(Ordering::Acquire) == 0
-                {
-                    let deadline = Instant::now() + Duration::from_millis(100);
-                    let mut spins = 0u32;
-                    while earlier.id_high.load(Ordering::Acquire) == high
-                        && earlier.id_low.load(Ordering::Acquire) == 0
-                    {
-                        if spins < 64 {
-                            std::hint::spin_loop();
-                            spins += 1;
-                        } else if Instant::now() >= deadline {
-                            break;
-                        } else {
-                            std::thread::yield_now();
-                        }
-                    }
-                }
-            }
-        }
+        self.wait_earlier_in_flight(high, low, mine_idx);
 
         // Another instance may have claimed a block for the same device at the same time. Everyone
         // settles on the first one.
