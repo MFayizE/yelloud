@@ -80,7 +80,7 @@ jobs:
             | tar -xz -C /usr/local/bin actionlint
 
       - name: Audit Cargo advisories, licenses, bans, and sources
-        run: cargo deny check --locked
+        run: cargo deny --locked check
 
       - name: Lint GitHub Actions workflows
         run: actionlint
